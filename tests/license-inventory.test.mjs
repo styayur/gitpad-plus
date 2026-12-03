@@ -121,15 +121,8 @@ test('native license filenames decode XML entities once', t => {
   assert.equal(readFileSync(join(root, 'artifacts/third-party/SPDXRef-native-1', filename), 'utf8'), text);
 });
 
-test('portable inventory encodes npm PURL components and preserves scope separators', t => {
+function portableFixture(t, groups) {
   const root = fixture(t);
-  const names = ['plain-package', '@scope/package', '@scope/extra@name', 'percent%name', 'hash#name'];
-  const groups = {MIT: names.map((name, index) => {
-    const folder = `packages/${index}`;
-    write(root, `${folder}/package.json`, {name, version: '1.0.0'});
-    write(root, `${folder}/LICENSE`, 'Synthetic MIT fixture');
-    return {name, versions: ['1.0.0'], paths: [join(root, folder)]};
-  })};
   write(root, 'bin/groups.json', groups);
   write(root, 'bin/pnpm.cmd', '@type "%~dp0groups.json"\r\n');
   write(root, 'bin/pnpm', '#!/bin/sh\ncat "$(dirname "$0")/groups.json"\n');
@@ -139,6 +132,19 @@ test('portable inventory encodes npm PURL components and preserves scope separat
   }
   write(root, 'pnpm-lock.yaml', 'synthetic fixture\n');
   write(root, 'patches/picomatch-provenance.json', {});
+  return root;
+}
+
+test('portable inventory encodes npm PURL components and preserves scope separators', t => {
+  const root = portableFixture(t, {});
+  const names = ['plain-package', '@scope/package', '@scope/extra@name', 'percent%name', 'hash#name'];
+  const groups = {MIT: names.map((name, index) => {
+    const folder = `packages/${index}`;
+    write(root, `${folder}/package.json`, {name, version: '1.0.0'});
+    write(root, `${folder}/LICENSE`, 'Synthetic MIT fixture');
+    return {name, versions: ['1.0.0'], paths: [join(root, folder)]};
+  })};
+  write(root, 'bin/groups.json', groups);
   const result = run(root, 'licenses.mjs');
   assert.equal(result.status, 0, result.stderr);
   const sbom = JSON.parse(readFileSync(join(root, 'artifacts/SBOM.spdx.json')));
@@ -150,3 +156,53 @@ test('portable inventory encodes npm PURL components and preserves scope separat
     'pkg:npm/hash%23name@1.0.0'
   ]);
 });
+
+test('portable inventory retains each npm version notice and metadata', t => {
+  const root = portableFixture(t, {});
+  const name = '@scope/multiple-versions';
+  const versions = ['1.0.0', '2.0.0'];
+  const paths = versions.map(version => {
+    const folder = `packages/${version}`;
+    write(root, `${folder}/package.json`, {
+      name, version, author: `Author ${version}`,
+      repository: {type: 'git', url: `https://example.invalid/${version}`}
+    });
+    write(root, `${folder}/LICENSE`, `Synthetic MIT notice for ${version}`);
+    return join(root, folder);
+  });
+  write(root, 'packages/other/package.json', {name: 'other-package', version: versions[0]});
+  write(root, 'bin/groups.json', {MIT: [{
+    name, versions,
+    paths: [join(root, 'missing'), join(root, 'packages/other'), ...paths.toReversed()]
+  }]});
+  const result = run(root, 'licenses.mjs');
+  assert.equal(result.status, 0, result.stderr);
+  const sbom = JSON.parse(readFileSync(join(root, 'artifacts/SBOM.spdx.json')));
+  const {inventory} = JSON.parse(readFileSync(join(root, 'artifacts/license-inventory.json')));
+  for (const version of versions) {
+    const pkg = sbom.packages.find(item => item.name === name && item.versionInfo === version);
+    assert.equal(pkg.copyrightText, `Author ${version}`);
+    assert.equal(
+      readFileSync(join(root, 'artifacts/third-party', pkg.SPDXID, 'LICENSE'), 'utf8'),
+      `Synthetic MIT notice for ${version}`
+    );
+    assert.deepEqual(inventory.find(item => item.name === name && item.version === version).source,
+      {type: 'git', url: `https://example.invalid/${version}`});
+  }
+});
+
+for (const [description, metadata] of [
+  ['wrong version', {name: 'requested-package', version: '1.0.0'}],
+  ['wrong name', {name: 'another-package', version: '2.0.0'}]
+]) {
+  test(`portable inventory rejects an installed package with ${description}`, t => {
+    const root = portableFixture(t, {});
+    write(root, 'packages/installed/package.json', metadata);
+    write(root, 'bin/groups.json', {MIT: [{
+      name: 'requested-package', versions: ['2.0.0'], paths: [join(root, 'packages/installed')]
+    }]});
+    const result = run(root, 'licenses.mjs');
+    assert.notEqual(result.status, 0, result.stdout);
+    assert.match(result.stderr, /Missing installed package: requested-package@2\.0\.0/);
+  });
+}

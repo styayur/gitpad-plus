@@ -22,8 +22,14 @@ const packages=[],inventory=[],extractedLicenses=[];let count=0;
 for(const [license,items] of Object.entries(groups)){
   if(!approved.has(license))throw new Error('Unreviewed license expression: '+license);
   for(const item of items)for(const version of item.versions){
-    const id='SPDXRef-npm-'+(++count),packagePath=item.paths.find(p=>existsSync(join(p,'package.json')));
-    if(!packagePath)throw new Error('Missing installed package: '+item.name);
+    const id='SPDXRef-npm-'+(++count);
+    const packagePath = item.paths.find(path => {
+      const manifestPath = join(path, 'package.json');
+      if (!existsSync(manifestPath)) return false;
+      const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'));
+      return manifest.name === item.name && manifest.version === version;
+    });
+    if(!packagePath)throw new Error('Missing installed package: '+item.name+'@'+version);
     const meta=JSON.parse(readFileSync(join(packagePath,'package.json')));
     const notices=readdirSync(packagePath).filter(name=>/^(licen[sc]e|copying|notice|copyright)([.-]|$)/i.test(name));
     const noticeDir=join('artifacts/third-party',id);mkdirSync(noticeDir,{recursive:true});
