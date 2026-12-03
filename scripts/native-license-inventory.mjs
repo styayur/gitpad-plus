@@ -3,6 +3,7 @@ import {readFileSync,writeFileSync,mkdirSync,readdirSync,existsSync,cpSync} from
 import {resolve,join,relative} from 'node:path';
 import {createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {JSDOM} from 'jsdom';
 import {verifyWin2DSource,win2dVersion} from './win2d-source.mjs';
 import {readZip} from './release-evidence.mjs';
 import {reviewedSqliteLicense} from './reviewed-sqlite-license.mjs';
@@ -17,7 +18,6 @@ const sbom=JSON.parse(readFileSync('artifacts/SBOM.spdx.json','utf8'));
 if(sbom.name!=='GitPadPlus-portable-dependencies')throw Error('Regenerate the portable SBOM before augmentation');
 const inventory=[],unresolved=[],ids=new Map();
 const extracted=new Map((sbom.hasExtractedLicensingInfos??[]).map(entry=>[entry.licenseId,entry]));
-const decode=value=>value.replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>');
 const approved=new Set(['MIT','Apache-2.0','BSD-2-Clause','BSD-3-Clause','ISC','CC0-1.0']);
 const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
 const extractedLicense=(text,label)=>{
@@ -29,9 +29,13 @@ function record(name,version,folder,scope){
   if(ids.has(key)){ids.get(key).scopes.push(scope);return;}
   const specPath=join(folder,name.toLowerCase()+'.nuspec');
   const spec=readFileSync(specPath,'utf8');
-  name=/<id>([^<]+)<\/id>/.exec(spec)?.[1]??name;
-  const expression=/<license type="expression">([^<]+)<\/license>/.exec(spec)?.[1];
-  const licenseFile=/<license type="file">([^<]+)<\/license>/.exec(spec)?.[1];
+  const {window}=new JSDOM(spec,{contentType:'text/xml'});
+  const document=window.document;
+  name=document.querySelector('package:root > metadata > id')?.textContent??name;
+  const expression=document.querySelector('package:root > metadata > license[type="expression"]')?.textContent;
+  const licenseFile=document.querySelector('package:root > metadata > license[type="file"]')?.textContent;
+  const licenseUrls=Array.from(document.querySelectorAll('package:root > metadata > licenseUrl'),element=>element.textContent.trim());
+  window.close();
   let license=expression,review='metadata and retained upstream text',extra=[],sourceBuild;
   if(name==='Microsoft.Graphics.Win2D'&&version===win2dVersion){
     sourceBuild=verifyWin2DSource(folder);
@@ -45,7 +49,7 @@ function record(name,version,folder,scope){
     const atoms=expression.split(/\s+(?:AND|OR)\s+|[()]/).filter(Boolean);
     if(atoms.some(atom=>!approved.has(atom)))throw Error('Unreviewed native license expression '+key+' '+expression);
   }else if(licenseFile){
-    const path=resolve(folder,decode(licenseFile));
+    const path=resolve(folder,licenseFile);
     if(!path.startsWith(resolve(folder)+'/')&&!path.startsWith(resolve(folder)+'\\'))throw Error('License path escapes package');
     const text=readFileSync(path,'utf8');extra.push(path);
     const sqliteLicense=reviewedSqliteLicense(name,version,spec,folder);
@@ -70,7 +74,7 @@ function record(name,version,folder,scope){
   }else if(name==='Microsoft.Windows.SDK.BuildTools'||name==='Microsoft.Windows.SDK.NET.Ref'){
     const path='docs/licenses/windows-sdk-license.rtf';
     const text=readFileSync(path,'utf8');
-    if(!text.startsWith('{\\rtf')||!spec.includes('https://aka.ms/WinSDKLicenseURL'))throw Error('Windows SDK license provenance missing');
+    if(!text.startsWith('{\\rtf')||licenseUrls.length!==1||licenseUrls[0]!=='https://aka.ms/WinSDKLicenseURL')throw Error('Windows SDK license provenance missing');
     license=extractedLicense(text,'Microsoft-Windows-SDK');extra.push(path);
   }else throw Error('Missing native license '+key);
   const id='SPDXRef-native-'+(inventory.length+1),noticeDir=join('artifacts/third-party',id);
