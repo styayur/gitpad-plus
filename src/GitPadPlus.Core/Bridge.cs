@@ -16,6 +16,7 @@ public record ImageParams(string Filename, string Base64);
 public record ImagePathParams(string Path);
 public record NativePickedFile(string Filename,byte[] Bytes);
 public record PickedMarkdown(string Filename,string Text);
+public record SaveMarkdownParams(string Filename, string Text);
 public record PluginParams(string PluginId);
 public record PluginWriteParams(string PluginId, PluginData Data);
 public record PluginInvocation(string PluginId, string Method, JsonElement Params);
@@ -34,6 +35,7 @@ public record ResolveAnchorParams(Guid DocumentId, Guid SelectionId, string Rend
 [JsonSerializable(typeof(ImageParams))]
 [JsonSerializable(typeof(ImagePathParams))]
 [JsonSerializable(typeof(PickedMarkdown))]
+[JsonSerializable(typeof(SaveMarkdownParams))]
 [JsonSerializable(typeof(PluginParams))]
 [JsonSerializable(typeof(PluginWriteParams))]
 [JsonSerializable(typeof(ReconcileRequest))]
@@ -50,7 +52,7 @@ public record ResolveAnchorParams(Guid DocumentId, Guid SelectionId, string Rend
 public partial class ProtocolJson : JsonSerializerContext;
 
 /// <summary>Only the first-party WebView gets this RPC entrypoint. Plugins receive capability adapters.</summary>
-public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=null,Func<byte[]>? clipboardImage=null,Func<string,NativePickedFile?>? pickFile=null)
+public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=null,Func<byte[]>? clipboardImage=null,Func<string,NativePickedFile?>? pickFile=null,Func<string,byte[],string?>? saveMarkdown=null)
 {
     public const int Version = 1;
     public bool HasUnsavedChanges { get; private set; }
@@ -93,6 +95,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
                 ("documents.restore", "Conflict") => "A note with this identity already exists in the active vault. Both versions were retained.",
                 ("documents.restore", "RecoveryRequired") => "Restore needs recovery review: retained data or its destination has changed. Copies were retained.",
                 ("documents.restore", "StorageError") => "Could not read or write the restored note. Copies were retained; resolve the storage problem before retrying.",
+                ("files.saveMarkdown", _) => "Could not export Markdown. Choose a writable Markdown file outside the managed vault.",
                 (_, "Conflict") => "Stale revision; reload before saving.",
                 _ => code + ": operation rejected; data retained."
             };
@@ -108,6 +111,18 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
                 var picked=(pickFile??throw new InvalidOperationException("Native picker unavailable."))("image");return Element(picked is null?null:store.ImportImage(picked.Filename,picked.Bytes));
             case "files.pickMarkdown":
                 var markdown=(pickFile??throw new InvalidOperationException("Native picker unavailable."))("markdown");return Element(markdown is null?null:new PickedMarkdown(markdown.Filename,new System.Text.UTF8Encoding(false,true).GetString(markdown.Bytes)));
+            case "files.canSaveMarkdown":
+                return Element(saveMarkdown is not null);
+            case "files.saveMarkdown":
+                var export = Get<SaveMarkdownParams>(parameters);
+                if (string.IsNullOrWhiteSpace(export.Filename) || export.Filename.Length > 255 ||
+                    export.Filename.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0 ||
+                    export.Filename.Contains('/') || export.Filename.Contains('\\') ||
+                    Path.GetExtension(export.Filename).ToLowerInvariant() is not ".md" and not ".markdown")
+                    throw new ArgumentException("A Markdown filename is required.");
+                var exportBytes = new System.Text.UTF8Encoding(false, true).GetBytes(export.Text);
+                if (exportBytes.Length > 4_000_000) throw new ArgumentException("Markdown exceeds export limit.");
+                return Element((saveMarkdown ?? throw new InvalidOperationException("Native save picker unavailable."))(export.Filename, exportBytes));
             case "app.ready": StateChanged?.Invoke("Ready"); return Element(true);
             case "app.flushed":
                 if(HasUnsavedChanges)throw new InvalidOperationException("Unsaved changes remain.");

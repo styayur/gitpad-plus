@@ -344,6 +344,79 @@ public sealed class VaultTests : IDisposable
         var markdown=JsonDocument.Parse(Invoke(bridge,"files.pickMarkdown"));Assert.Equal("中文\r\n",markdown.RootElement.GetProperty("result").GetProperty("text").GetString());Assert.Empty(store.List());
         var corrupt=JsonDocument.Parse(Invoke(new Bridge(store,pickFile:_=>new("bad.md",[0xff])),"files.pickMarkdown"));Assert.NotEqual(JsonValueKind.Null,corrupt.RootElement.GetProperty("error").ValueKind);
     }
+    [Fact]
+    public void MarkdownExportAndCancellationPreserveTheManagedNote()
+    {
+        var store = Store();
+        var note = store.Create("2026-12-03", "Export");
+        var managed = store.Safe("Journal", note.Header.Id + ".md");
+        var before = File.ReadAllBytes(managed);
+        const string text = "# 中文 👩🏽‍💻\r\n\r\n- **Markdown**\r\n";
+        string Call(Bridge bridge) => bridge.Handle(JsonSerializer.Serialize(new {
+            protocolVersion = 1, requestId = "export", method = "files.saveMarkdown",
+            @params = new { filename = "往返.md", text }
+        }));
+        var destination = Path.Combine(parent, "往返.md");
+        var bridge = new Bridge(store, saveMarkdown: (filename, bytes) => {
+            Assert.Equal("往返.md", filename);
+            MarkdownExport.Write(destination, bytes, store.Root);
+            return filename;
+        });
+        using var response = JsonDocument.Parse(Call(bridge));
+        Assert.Equal(JsonValueKind.Null, response.RootElement.GetProperty("error").ValueKind);
+        Assert.Equal("往返.md", response.RootElement.GetProperty("result").GetString());
+        Assert.Equal(System.Text.Encoding.UTF8.GetBytes(text), File.ReadAllBytes(destination));
+        using var cancelled = JsonDocument.Parse(Call(new Bridge(store, saveMarkdown: (_, _) => null)));
+        Assert.Equal(JsonValueKind.Null, cancelled.RootElement.GetProperty("result").ValueKind);
+        Assert.Equal(before, File.ReadAllBytes(managed));
+        Assert.Equal(1, store.Load(note.Header.Id).Sidecar.Revision);
+        Assert.Equal(text, File.ReadAllText(destination));
+    }
+
+    [Fact]
+    public void MarkdownExportRejectsManagedPathsAndPreservesAnExistingFileOnFailure()
+    {
+        var store = Store();
+        var note = store.Create("2026-12-03", "Protected");
+        var managed = store.Safe("Journal", note.Header.Id + ".md");
+        var before = File.ReadAllBytes(managed);
+        Assert.Throws<UnauthorizedAccessException>(() => MarkdownExport.Write(managed, [1, 2], store.Root));
+        Assert.Equal(before, File.ReadAllBytes(managed));
+        var destination = Path.Combine(parent, "existing.md");
+        File.WriteAllText(destination, "previous");
+        if (OperatingSystem.IsWindows())
+        {
+            using var locked = new FileStream(destination, FileMode.Open, FileAccess.Read, FileShare.None);
+            var failure = Record.Exception(() => MarkdownExport.Write(destination, [1, 2], store.Root));
+            Assert.True(failure is IOException or UnauthorizedAccessException);
+        }
+        Assert.Equal("previous", File.ReadAllText(destination));
+        var blocked = Path.Combine(parent, "directory.md");
+        Directory.CreateDirectory(blocked);
+        var blockedFailure = Record.Exception(() => MarkdownExport.Write(blocked, [1, 2], store.Root));
+        Assert.True(blockedFailure is IOException or UnauthorizedAccessException);
+        Assert.Empty(Directory.GetFiles(parent, ".gitpad-export-*.tmp"));
+        MarkdownExport.Write(destination, System.Text.Encoding.UTF8.GetBytes("replacement"), store.Root);
+        Assert.Equal("replacement", File.ReadAllText(destination));
+    }
+
+    [Theory]
+    [InlineData("../outside.md")]
+    [InlineData("nested\\outside.md")]
+    [InlineData("not-markdown.txt")]
+    [InlineData("")]
+    public void MarkdownExportRejectsInvalidSuggestedNamesBeforeShowingThePicker(string filename)
+    {
+        var invoked = false;
+        var bridge = new Bridge(Store(), saveMarkdown: (_, _) => { invoked = true; return null; });
+        using var response = JsonDocument.Parse(bridge.Handle(JsonSerializer.Serialize(new {
+            protocolVersion = 1, requestId = "export", method = "files.saveMarkdown",
+            @params = new { filename, text = "body" }
+        })));
+        Assert.NotEqual(JsonValueKind.Null, response.RootElement.GetProperty("error").ValueKind);
+        Assert.False(invoked);
+    }
+
     [Fact] public void BridgeCreateAndDirtyClearProtection()
     {
         var bridge = new Bridge(Store());

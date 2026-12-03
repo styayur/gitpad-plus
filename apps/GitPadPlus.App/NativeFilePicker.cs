@@ -5,6 +5,26 @@ namespace GitPadPlus.App;
 
 internal static class NativeFilePicker
 {
+#if WINDOWS
+    public static string? SaveMarkdown(string filename, byte[] bytes, Microsoft.Maui.Controls.Window owner, string vaultRoot)
+    {
+        return MainThread.InvokeOnMainThreadAsync<string?>(async () =>
+        {
+            if (owner.Handler?.PlatformView is not Microsoft.UI.Xaml.Window window)
+                throw new InvalidOperationException("The native window is unavailable.");
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+            {
+                SuggestedFileName = Path.GetFileNameWithoutExtension(filename),
+                DefaultFileExtension = ".md"
+            };
+            picker.FileTypeChoices.Add("Markdown", new List<string> { ".md", ".markdown" });
+            var selected = await picker.PickSaveFileAsync();
+            if (selected is null) return null;
+            MarkdownExport.Write(selected.Path, bytes, vaultRoot);
+            return Path.GetFileName(selected.Path);
+        }).GetAwaiter().GetResult();
+    }
+#endif
     // The picker is opened after the WebView message handler has returned, on the
     // MAUI UI dispatcher. Do not open a synchronous WebView2 HTML file dialog.
     public static NativePickedFile? Pick(string kind){
