@@ -43,7 +43,11 @@ public sealed class MainPage : ContentPage
         var vaultPath=Path.GetFullPath(overrideVault??Path.Combine(appData,"Vault"));
         lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
         using var registry=typeof(MainPage).Assembly.GetManifestResourceStream("GitPadPlus.PackagedPlugins.json")??throw new InvalidOperationException("Packaged plugin registry missing.");
-        bridge = new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick);
+        Func<string, byte[], string?>? saveMarkdown = null;
+#if WINDOWS
+        saveMarkdown = (filename, bytes) => NativeFilePicker.SaveMarkdown(filename, bytes, Window, vault.Root);
+#endif
+        bridge = new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick,saveMarkdown);
         editor = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "index.html" };
         Action? showNativeCalendar=null;
 #if WINDOWS

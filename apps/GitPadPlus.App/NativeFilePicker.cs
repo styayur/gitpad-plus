@@ -5,6 +5,26 @@ namespace GitPadPlus.App;
 
 internal static class NativeFilePicker
 {
+#if WINDOWS
+    public static string? SaveMarkdown(string filename, byte[] bytes, Microsoft.Maui.Controls.Window owner, string vaultRoot)
+    {
+        return MainThread.InvokeOnMainThreadAsync<string?>(async () =>
+        {
+            if (owner.Handler?.PlatformView is not Microsoft.UI.Xaml.Window window)
+                throw new InvalidOperationException("The native window is unavailable.");
+            var picker = new Microsoft.Windows.Storage.Pickers.FileSavePicker(window.AppWindow.Id)
+            {
+                SuggestedFileName = Path.GetFileNameWithoutExtension(filename),
+                DefaultFileExtension = ".md"
+            };
+            picker.FileTypeChoices.Add("Markdown", new List<string> { ".md", ".markdown" });
+            var selected = await picker.PickSaveFileAsync();
+            if (selected is null) return null;
+            MarkdownExport.Write(selected.Path, bytes, vaultRoot);
+            return Path.GetFileName(selected.Path);
+        }).GetAwaiter().GetResult();
+    }
+#endif
     // The picker is opened after the WebView message handler has returned, on the
     // MAUI UI dispatcher. Do not open a synchronous WebView2 HTML file dialog.
     public static NativePickedFile? Pick(string kind){
@@ -13,7 +33,8 @@ internal static class NativeFilePicker
     }
     private static Task<NativePickedFile?> PickAsync(string kind)=>MainThread.InvokeOnMainThreadAsync<NativePickedFile?>(async()=>{
         var options=new PickOptions{PickerTitle=kind=="image"?"Import image":"Import Markdown",FileTypes=kind=="image"?FilePickerFileType.Images:new FilePickerFileType(new Dictionary<DevicePlatform,IEnumerable<string>>{
-            [DevicePlatform.WinUI]=[".md",".markdown"],[DevicePlatform.Android]=["text/markdown","text/plain","application/octet-stream"]
+            [DevicePlatform.WinUI]=new[] { ".md", ".markdown" },
+            [DevicePlatform.Android]=new[] { "text/markdown", "text/plain", "application/octet-stream" }
         })};
         var file=await FilePicker.Default.PickAsync(options);
         if(file is null)return null;
