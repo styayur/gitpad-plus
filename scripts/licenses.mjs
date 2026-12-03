@@ -27,7 +27,8 @@ for(const [license,items] of Object.entries(groups)){
     const notices=readdirSync(packagePath).filter(name=>/^(licen[sc]e|copying|notice|copyright)([.-]|$)/i.test(name));
     const noticeDir=join('artifacts/third-party',id);mkdirSync(noticeDir,{recursive:true});
     for(const name of notices)cpSync(join(packagePath,name),join(noticeDir,name),{recursive:true});
-    packages.push({SPDXID:id,name:item.name,versionInfo:version,downloadLocation:'https://registry.npmjs.org/'+encodeURIComponent(item.name)+'/-/'+item.name.split('/').at(-1)+'-'+version+'.tgz',filesAnalyzed:false,licenseConcluded:license,licenseDeclared:license,copyrightText:typeof meta.author==='string'?meta.author:meta.author?.name??'NOASSERTION',externalRefs:[{referenceCategory:'PACKAGE-MANAGER',referenceType:'purl',referenceLocator:'pkg:npm/'+item.name.replace('@','%40')+'@'+version}]});
+    const purlName=item.name.split('/').map(encodeURIComponent).join('/');
+    packages.push({SPDXID:id,name:item.name,versionInfo:version,downloadLocation:'https://registry.npmjs.org/'+encodeURIComponent(item.name)+'/-/'+item.name.split('/').at(-1)+'-'+version+'.tgz',filesAnalyzed:false,licenseConcluded:license,licenseDeclared:license,copyrightText:typeof meta.author==='string'?meta.author:meta.author?.name??'NOASSERTION',externalRefs:[{referenceCategory:'PACKAGE-MANAGER',referenceType:'purl',referenceLocator:'pkg:npm/'+purlName+'@'+version}]});
     inventory.push({name:item.name,version,license,noticeFiles:notices,source:meta.repository??meta.homepage??null});
   }
 }
