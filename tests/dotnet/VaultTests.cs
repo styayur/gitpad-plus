@@ -479,4 +479,80 @@ public sealed class VaultTests : IDisposable
         var restored = Store().GetWorkspace(); Assert.Equal(id, Assert.Single(restored.Tabs)); Assert.Equal(id, restored.ActiveId);
         Assert.Throws<ArgumentException>(() => store.SetWorkspace(new([], id, 3)));
     }
+    [Fact] public void IncrementalIndexKeepsUnchangedNotesAndFlagsExternalMarkdownEdit()
+    {
+        var store = Store();
+        var stable = store.Create("2026-10-31", "Stable");
+        var edited = store.Create("2026-10-31", "Edited");
+        Assert.Equal(2, Store().List().Length);
+        File.AppendAllText(store.Safe("Journal", edited.Header.Id + ".md"), " external");
+        var reopened = Store();
+        Assert.Equal(stable.Header.Id, Assert.Single(reopened.List()).Id);
+        Assert.Contains(reopened.RecoveryIssues, issue => issue.DocumentId == edited.Header.Id && issue.Code == "MetadataMismatch");
+        Assert.Equal("Stable", reopened.Load(stable.Header.Id).Header.Title);
+        Assert.Throws<RecoveryRequiredException>(() => reopened.Load(edited.Header.Id));
+    }
+    [Fact] public void IncrementalIndexDetectsLengthPreservingExternalEdit()
+    {
+        var store = Store(); var note = store.Create("2026-10-31", "Same");
+        var path = store.Safe("Journal", note.Header.Id + ".md");
+        var text = File.ReadAllText(path); var replaced = text.Replace("Same", "SAME");
+        Assert.Equal(text.Length, replaced.Length);
+        File.WriteAllText(path, replaced);
+        var reopened = Store();
+        Assert.Contains(reopened.RecoveryIssues, issue => issue.DocumentId == note.Header.Id && issue.Code == "MetadataMismatch");
+        Assert.Throws<RecoveryRequiredException>(() => reopened.Load(note.Header.Id));
+    }
+    [Fact] public void IncrementalIndexDetectsExternalEditWithBackdatedTimestamp()
+    {
+        var store = Store(); var note = store.Create("2026-10-31", "Backdated");
+        var path = store.Safe("Journal", note.Header.Id + ".md");
+        File.AppendAllText(path, " external");
+        File.SetLastWriteTimeUtc(path, DateTime.UtcNow.AddDays(-30));
+        var reopened = Store();
+        Assert.Contains(reopened.RecoveryIssues, issue => issue.DocumentId == note.Header.Id && issue.Code == "MetadataMismatch");
+        Assert.Throws<RecoveryRequiredException>(() => reopened.Load(note.Header.Id));
+    }
+    [Fact] public void IncrementalIndexFlagsExternalSidecarEdit()
+    {
+        var store = Store(); var note = store.Create("2026-10-31", "Sidecar");
+        File.AppendAllText(store.Safe(".gitpad", "anchors", note.Header.Id + ".json"), " ");
+        var reopened = Store();
+        Assert.Empty(reopened.List());
+        Assert.Contains(reopened.RecoveryIssues, issue => issue.DocumentId == note.Header.Id);
+        Assert.Throws<RecoveryRequiredException>(() => reopened.Load(note.Header.Id));
+    }
+    [Fact] public void IncrementalIndexDropsRowsForFilesRemovedOutsideTrash()
+    {
+        var store = Store();
+        var kept = store.Create("2026-10-31", "Kept"); var removed = store.Create("2026-10-31", "Gone");
+        Assert.Single(store.List("2026-10-31", "Gone"));
+        File.Delete(store.Safe("Journal", removed.Header.Id + ".md"));
+        var reopened = Store();
+        Assert.Equal(kept.Header.Id, Assert.Single(reopened.List()).Id);
+        Assert.Empty(reopened.List("2026-10-31", "Gone"));
+        Assert.Equal(kept.Header.Id, Assert.Single(reopened.List("2026-10-31", "Kept")).Id);
+    }
+    [Fact] public void RefreshWithoutChangesIsIdempotentAndDoesNotDuplicateIssues()
+    {
+        var store = Store(); var good = store.Create("2026-10-31", "Good");
+        File.WriteAllText(store.Safe("Journal", "not-a-guid.md"), "unrelated");
+        store.RefreshIndex(); var first = store.RecoveryIssues.Count; store.RefreshIndex();
+        Assert.Equal(first, store.RecoveryIssues.Count);
+        Assert.Equal(good.Header.Id, Assert.Single(store.List()).Id);
+    }
+    [Fact] public void IndexFromEarlierReleaseWithoutFileStampsIsRebuilt()
+    {
+        var store = Store(); var note = store.Create("2026-10-31", "Legacy");
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + store.Safe(".gitpad", "index.sqlite") + ";Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "DROP TABLE files;";
+            command.ExecuteNonQuery();
+        }
+        var reopened = Store();
+        Assert.Equal(note.Header.Id, Assert.Single(reopened.List()).Id);
+        Assert.Empty(reopened.RecoveryIssues);
+    }
 }

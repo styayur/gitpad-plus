@@ -109,6 +109,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "files.pickMarkdown":
                 var markdown=(pickFile??throw new InvalidOperationException("Native picker unavailable."))("markdown");return Element(markdown is null?null:new PickedMarkdown(markdown.Filename,new System.Text.UTF8Encoding(false,true).GetString(markdown.Bytes)));
             case "app.ready": StateChanged?.Invoke("Ready"); return Element(true);
+            case "app.editorReady": StateChanged?.Invoke("EditorReady"); return Element(true);
             case "app.flushed":
                 if(HasUnsavedChanges)throw new InvalidOperationException("Unsaved changes remain.");
                 StateChanged?.Invoke("Flushed");return Element(true);
@@ -141,7 +142,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "workspace.get": return Element(store.GetWorkspace());
             case "workspace.save": return Element(store.SetWorkspace(Get<WorkspaceState>(parameters)));
             case "git.status": return Element(new GitStatus());
-            case "recovery.list": store.RebuildIndex(); return Element(store.RecoveryIssues.ToArray());
+            case "recovery.list": store.RefreshIndex(); return Element(store.RecoveryIssues.ToArray());
             case "recovery.inspect": return Element(store.InspectRecovery(Get<IdParams>(parameters).Id));
             case "recovery.reconcile": return Element(store.Reconcile(Get<ReconcileRequest>(parameters)));
             case "media.import":

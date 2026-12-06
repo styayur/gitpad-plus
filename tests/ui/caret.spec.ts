@@ -8,18 +8,18 @@ test('long paste keeps the second-pane caret inside the visible writing workspac
   };
   await context.grantPermissions(['clipboard-read','clipboard-write']);await page.setViewportSize({width:320,height:393});
   const first=await call('documents.create',{date:fixtureDate(),title:'Caret primary'}),second=await call('documents.create',{date:fixtureDate(),title:'Caret secondary'});
-  await page.goto('/');await page.locator('.open-note').filter({hasText:'Caret primary'}).click();
+  await page.goto('/');await page.getByRole('button',{name:'Search',exact:true}).click();await page.locator('.open-note').filter({hasText:'Caret primary'}).click();
   await page.getByLabel('Note actions',{exact:true}).click();await page.getByRole('combobox',{name:'Open beside in menu',exact:true}).selectOption(second.header.id);
-  const editor=page.locator('.secondary-pane .ProseMirror');await expect(editor).toBeVisible();await editor.click();
+  const editor=page.locator('.mobile-editor-slot:not([hidden]) .ProseMirror');await expect(editor).toBeVisible();await editor.click();
   const content=Array.from({length:200},(_,index)=>'Line '+index+' 中文，English punctuation!').join('\n\n')+'\n\nEND-IME-中文';
   await page.evaluate(value=>navigator.clipboard.writeText(value),content);await page.keyboard.press('Control+v');
   await expect(editor).toContainText('END-IME-中文');
   await expect.poll(()=>editor.evaluate(element=>{
     const selection=getSelection();if(!selection?.isCollapsed||!element.lastElementChild?.contains(selection.focusNode))return false;
-    const caret=selection.getRangeAt(0).getBoundingClientRect(),pane=element.closest('.editor-pane')!.getBoundingClientRect(),footer=document.querySelector('footer')!.getBoundingClientRect();
-    return caret.top>=Math.max(0,pane.top)-2&&caret.bottom<=Math.min(pane.bottom,footer.top)+2;
+    const caret=selection.getRangeAt(0).getBoundingClientRect(),pane=element.closest('.editor-pane')!.getBoundingClientRect();
+    return caret.top>=Math.max(0,pane.top)-2&&caret.bottom<=pane.bottom+2;
   })).toBe(true);
-  await page.getByRole('button',{name:'Save second pane',exact:true}).click();
+  await page.keyboard.press('Control+s');
   await expect.poll(async()=>(await call('documents.load',{id:second.header.id})).body).toContain('END-IME-中文');
   expect((await call('documents.load',{id:first.header.id})).body).toBe('');
 });

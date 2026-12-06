@@ -56,6 +56,7 @@ test('a complete swipe delivered within one render turn expands without recyclin
   await page.setViewportSize({width:393,height:700});
   const note=await call(request,'documents.create',{date:fixtureDate(),title:'Batched pointer fixture'});
   await page.goto('/');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
   const row=page.locator('.note-row').filter({hasText:note.header.title});
   await row.evaluate(node=>{
     for(const [type,x] of [['pointerdown',300],['pointermove',210],['pointerup',210]] as const){
@@ -110,8 +111,9 @@ test('a failed restore explains its cause inside the active trash dialog',async(
   const note=await call(request,'documents.create',{date:fixtureDate(),title:'Retained restore failure'});
   await call(request,'documents.delete',{id:note.header.id,revision:note.sidecar.revision});
   await page.goto('/');
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
-  await page.getByRole('button',{name:'Trash',exact:true}).click();
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await page.getByRole('button',{name:'Settings, plugins and appearance'}).click();
+  await page.getByRole('dialog',{name:'Settings'}).getByRole('button',{name:'Trash',exact:true}).click();
   const trash=page.getByRole('dialog',{name:'Trash',exact:true});
   await page.route('**/rpc',async route=>{
     const data=route.request().postDataJSON();

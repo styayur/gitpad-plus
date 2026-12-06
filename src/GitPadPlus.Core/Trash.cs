@@ -43,7 +43,7 @@ public sealed partial class VaultStore
                             var retained = Read<RestoreMarker>(Safe(Path.GetRelativePath(root, entry), "restoring.json"));
                             if (retained.Id != id || retained.MarkdownHash != markdownHash
                                 || retained.SidecarHash != sidecarHash) continue;
-                            RebuildIndex();
+                            RefreshIndex();
                             return Load(id);
                         }
                     }
@@ -61,7 +61,7 @@ public sealed partial class VaultStore
             }
             FinishRestore(folder);
             checkpoint?.Invoke("RestoreCommitted");
-            RebuildIndex();
+            RefreshIndex();
             return Load(id);
         }
     }
