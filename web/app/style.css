@@ -75,6 +75,7 @@ nav[aria-label=Notes] strong{display:block;font-size:13px;font-weight:600;white-
 nav[aria-label=Notes] small{display:flex;gap:12px;font-size:11px;color:var(--ink-meta);margin-top:6px;font-weight:400}nav[aria-label=Notes] small>span{margin-left:auto}
 .empty-notes{font-size:13px;line-height:1.6;color:var(--ink-meta);padding:4px 12px}
 main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--page-paper);border-radius:12px 0 0 0;overflow:hidden}
+.primary-pane{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}.primary-pane>.editor-pane,.primary-pane>.welcome{flex:1;min-height:0}
 .tabs{display:flex;align-items:stretch;flex-shrink:0;overflow:auto;background:var(--journal-canvas);min-height:44px}.tabs:empty{display:none}
 .tab{display:flex;flex-shrink:0;max-width:260px;min-width:140px;border-radius:8px 8px 0 0;border-right:1px solid var(--line-quiet)}
 .tab[data-selected=true]{background:var(--page-paper);box-shadow:inset 0 2px var(--date-accent)}.tab button{border:0;border-radius:0;background:transparent}
@@ -94,6 +95,7 @@ main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--page
 .format-toolbar button:nth-child(2),.format-toolbar button:nth-child(8){margin-left:8px}
 .command-mark{font-family:'Segoe UI',sans-serif;font-size:16px;line-height:20px}.command-bold{font-weight:700}.command-italic{font-style:italic;font-family:Georgia,serif}.command-underline{text-decoration:underline;text-underline-offset:3px}.command-strike{text-decoration:line-through}.command-color{border-bottom:2px solid var(--date-accent)}.command-caption{font-size:12px}
 .editor-pane{flex:1;min-height:0;overflow:auto;position:relative;scroll-padding-block:24px}.editor-pane>p{margin:24px 32px;color:var(--ink-secondary)}
+.editor-loading{flex:1;display:flex;align-items:center;justify-content:center;min-height:160px;color:var(--ink-meta);font-size:13px}
 .milkdown{
   --crepe-font-title:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--crepe-font-default:'Segoe UI Variable Text','Segoe UI',system-ui,sans-serif;--crepe-font-code:'Cascadia Code',Consolas,monospace;
   --crepe-color-background:var(--page-paper);--crepe-color-on-background:var(--ink-primary);--crepe-color-surface:var(--page-overlay);--crepe-color-surface-low:var(--journal-canvas);
@@ -206,4 +208,70 @@ nav[aria-label=Notes] .open-note{position:relative;background:var(--journal-canv
   .secondary-save>.icon,.secondary-close>b{display:inline}
   .secondary-save>span,.secondary-close>span{display:none}
   footer:has(.mobile-only){flex-wrap:wrap}
+}
+
+/* v0.1.0-alpha.3 Zero-Scroll workspace. The shell never scrolls; each view
+   owns its own scrolling region and the navigation/command bars stay docked. */
+@media(max-width:760px){
+  .shell[data-mobile]{height:100dvh;display:flex;flex-direction:column;overflow:hidden;padding:0!important}
+  .mobile-top{flex-shrink:0;display:flex;align-items:center;gap:8px;min-height:48px;padding:0 12px;padding-top:env(safe-area-inset-top);border-bottom:1px solid var(--line-quiet)}
+  .mobile-top .push{margin-left:auto}
+  .mobile-top>strong{font-size:16px;font-weight:600;letter-spacing:-.3px;white-space:nowrap}
+  .mobile-title-input{flex:1;min-width:0;font-size:17px;font-weight:600;background:transparent;border-color:transparent;padding:0 4px;min-height:48px}
+  .mobile-title-placeholder{font-size:16px;color:var(--ink-meta)}
+  .mobile-save-state{font-size:11px;color:var(--ink-meta);white-space:nowrap}
+  .mobile-save-state[data-state=SaveError]{color:var(--notice-danger)}
+  .mobile-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--page-paper);border-radius:0}
+  .mobile-page{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:0 16px}
+  .calendar-page .month{margin:8px 0 0}
+  .calendar-page .month h2{font-size:17px}
+  .calendar-page .month .icon-button{min-width:48px;min-height:48px}
+  .calendar-page .weekdays{padding:2px 0}
+  .calendar-page .calendar{flex:1 1 auto;min-height:0;grid-auto-rows:minmax(0,1fr);row-gap:0}
+  .calendar-page .calendar button{height:100%;min-height:34px}
+  .calendar-page .native-date-button{flex-shrink:0;min-height:40px;margin:2px 0}
+  .day-bar{flex-shrink:0;display:flex;align-items:center;gap:8px;min-height:52px;border-top:1px solid var(--line-quiet);padding-bottom:env(safe-area-inset-bottom)}
+  .day-bar>span{display:flex;align-items:baseline;gap:8px;flex:1;min-width:0}
+  .day-bar time{font-weight:600;font-size:14px}
+  .day-bar small{font-size:11px;color:var(--ink-meta)}
+  .notes-page,.search-page,.more-page{overflow:auto;padding-bottom:16px}
+  .notes-page>nav,.search-page>nav{margin-top:8px}
+  .search-page .search{margin-top:12px;flex-shrink:0}
+  .more-page section{padding:12px 0;border-bottom:1px solid var(--line-quiet)}
+  .more-page h2{font-size:12px;font-weight:600;color:var(--ink-meta);margin:0 0 8px}
+  .more-page p{font-size:13px;color:var(--ink-secondary);line-height:1.6;margin:4px 0}
+  .more-page button{margin:4px 8px 4px 0}
+  .mobile-write{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  .mobile-write>.tabs{min-height:38px}
+  .mobile-write>.welcome{overflow:auto}
+  .mobile-editor-stack{flex:1;min-height:0;display:flex;flex-direction:column}
+  .mobile-editor-slot{flex:1;min-height:0;display:flex;flex-direction:column}
+  .mobile-editor-slot[hidden]{display:none}
+  .mobile-editor-slot>.editor-pane{flex:1;min-height:0}
+  .pane-switch{display:flex;flex-shrink:0;border:1px solid var(--line-control);border-radius:6px;overflow:hidden}
+  .pane-switch button{min-height:48px;min-width:48px;border:0;border-radius:0;padding:2px 8px;background:transparent;font-weight:600}
+  .pane-switch button[aria-pressed=true]{background:var(--date-accent);color:var(--date-accent-ink)}
+  .mobile-command-dock{flex-shrink:0;background:var(--page-paper);border-top:1px solid var(--line-quiet)}
+  .mobile-command-dock .format-toolbar{position:static;height:auto;min-height:48px;border-top:0;border-bottom:0;padding:0 8px;gap:2px}
+  .mobile-command-dock .format-toolbar button{min-height:48px;min-width:48px;padding:6px 10px;font-size:12px;color:var(--ink-secondary)}
+  .mobile-command-dock .format-toolbar button[aria-pressed=true]{color:var(--date-accent);background:var(--date-wash)}
+  .command-panel{display:flex;flex-wrap:wrap;gap:4px;padding:6px 8px;max-height:32dvh;overflow:auto;border-top:1px solid var(--line-quiet)}
+  .command-panel button{min-height:48px;min-width:48px;flex:1 1 30%;padding:8px}
+  .command-panel .command-close{flex:0 0 48px;color:var(--ink-meta);font-size:18px}
+  .mobile-nav{flex-shrink:0;display:grid;grid-template-columns:repeat(4,1fr);border-top:1px solid var(--line-quiet);padding-bottom:env(safe-area-inset-bottom);background:var(--page-paper)}
+  .mobile-nav button{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;min-height:52px;border:0;border-radius:0;background:transparent;font-size:11px;font-weight:500;color:var(--ink-meta)}
+  .mobile-nav button[aria-current=page]{color:var(--date-accent)}
+  .mobile-nav .icon{width:20px;height:20px}
+  .shell[data-mobile] footer{display:none}
+  .shell[data-mobile] .modal{position:fixed;inset:0;margin:0;width:100%;height:100dvh;max-width:none;max-height:none;border-radius:0;border:0}
+  .shell[data-mobile] .modal section{padding:16px;padding-top:calc(16px + env(safe-area-inset-top));padding-bottom:calc(24px + env(safe-area-inset-bottom));height:100%;overflow:auto}
+  .shell[data-mobile] .action-menu{position:fixed;left:8px;right:8px;top:auto;bottom:calc(60px + env(safe-area-inset-bottom));max-height:45dvh;min-width:0}
+  .shell[data-mobile] .message{bottom:calc(64px + env(safe-area-inset-bottom));right:8px;left:8px;max-width:none}
+  .shell[data-mobile] .trash-snackbar{bottom:calc(64px + env(safe-area-inset-bottom))}
+}
+@media(min-width:1100px){
+  main:has(.secondary-pane){display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:auto minmax(0,1fr);grid-template-areas:"tabs tabs" "first second"}
+  main:has(.secondary-pane)>.tabs{grid-area:tabs}
+  main:has(.secondary-pane)>.primary-pane{grid-area:first;min-height:0;display:flex;flex-direction:column;overflow:hidden}
+  main:has(.secondary-pane)>.secondary-pane{grid-area:second;min-height:0;border-top:0;border-left:2px solid var(--line-control);resize:none}
 }

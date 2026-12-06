@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 
 const paths: Record<string, ReactNode> = {
   calendar: <><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18m-13 4h2m4 0h2"/></>,
+  brand: <><rect x="4" y="5" width="12.5" height="15" rx="2.5"/><path d="M7.5 2.5v4m5.5-4v4M7.5 14.5h4"/><circle cx="10" cy="10" r="1.6"/><path d="M18 14.5v6M15 17.5h6"/></>,
   settings: <><path d="m9 3-.7 2.4-2.4 1L3.7 6l-2 3.5 1.7 1.8v2.8l-1.7 1.8 2 3.5 2.2-.4 2.4 1L9 22h4l.7-2.4 2.4-1 2.2.4 2-3.5-1.7-1.8v-2.8l1.7-1.8-2-3.5-2.2.4-2.4-1L13 3Z"/><circle cx="11" cy="12.5" r="3"/></>,
   recovery: <><path d="M3 10a9 9 0 1 1 1 8M3 4v6h6m3-3v5l3 2"/></>,
   plus: <path d="M12 5v14M5 12h14"/>,

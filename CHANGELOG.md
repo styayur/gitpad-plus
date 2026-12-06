@@ -1,15 +1,27 @@
 # Changelog
 
-## Unreleased — development toward 0.1.0-alpha.1
+## 0.1.0-alpha.3 — Instant Workspace
 
-- Added nested block identities, history identity restoration and live Yjs anchor rebasing with conservative persistent fallback and explicit selection repair.
+- Moved vault opening and the RPC bridge off the UI thread and created the WebView in parallel, so the first editable frame no longer waits for the full index refresh. Measured medians: empty vault cold start 2.69 s → 1.93 s, 1,000-note vault cold start 4.29 s → 2.37 s, 1,000-note first start 19.50 s → 9.73 s on the recorded host.
+- Replaced the unconditional SQLite rebuild with an incremental `files` stamp table. Unchanged Markdown/Sidecar pairs are not re-read; externally deleted notes drop out; persisted metadata issues survive restart; length-preserving edits and edits with backdated timestamps are still detected because file contents stay hash-validated on load. An alpha.2 index (no stamp table) is rebuilt once on first open.
+- Added the Android Zero-Scroll workspace: fixed bottom navigation (Calendar/Write/Search/More), full-month calendar, per-day list, categorized fixed command dock with 48 dp navigation/dock/action targets (compact calendar cells keep the month on one screen), portrait A/B document switch and dual-column editing from 1100 px on wide screens. All alpha.2 functions remain reachable.
+- Redesigned the Android icon foreground and splash glyph (calendar, time node and plus), adaptive with monochrome-capable foreground, and wired the generated adaptive/round icons into the application manifest so the launcher uses them; the application ID and signing identity are unchanged.
+- Added opt-in startup tracing (`GITPAD_STARTUP_TRACE`) and `scripts/measure-startup.ps1`; measurements are honest wall-clock samples, not post-reboot cold starts.
+- Fixed Windows byte-exact fixture checkouts (`.gitattributes` marks `tests/markdown-fixtures/**` byte-bound) and scoped a Trash test selector to the Settings dialog.
+- Raised the transitive development-tooling `minimatch` override to 11.0.10 for GHSA-3924-r96c-gp9w; no shipped runtime dependency changed.
+
+## 0.1.0-alpha.2 — Early Alpha
+
+- Added compact mobile writing, recoverable Trash/Undo and crash-consistent source-pair restoration.
 - Added version-preserving external Markdown/Sidecar reconciliation, sidecar change detection and restartable confirmed clear.
 - Added durable plugin settings/object identities, persisted disable preferences and two editable document panes.
-- Added self-contained Windows publishing, Android URI forwarding and a local draft-first release process with strict asset/signature checks.
+
+## 0.1.0-alpha.1 — Early Alpha
 
 - Implemented portable Markdown/Sidecar transactions, SQLite indexing, optimistic revision checks and managed-vault protections.
-- Added React/Milkdown editor, source peek, block/selection infrastructure and two SDK plugins.
-- Added MAUI Windows/Android shell source, portable and browser tests, CI and a release workflow that rejects missing native acceptance evidence.
+- Added the React/Milkdown editor, source peek, block/selection infrastructure and two SDK plugins.
+- Added the MAUI Windows/Android shell source, portable and browser tests, CI and a release workflow that rejects missing native acceptance evidence.
+- Added nested block identities, history identity restoration and live Yjs anchor rebasing with conservative persistent fallback and explicit selection repair.
 - Pinned fixes for KaTeX GHSA-238p-pmpm-9mq7 and minimatch GHSA-g3hv-75wg-m249; no audit suppression.
 
-No release tag or native binary has been published. Native runtime acceptance, signing and remaining specification gaps are tracked in docs/acceptance/v0.1.0-alpha.1.md.
+Release acceptance records live in `docs/acceptance/`. Individual releases are documented on the Releases page; this file summarizes source changes.

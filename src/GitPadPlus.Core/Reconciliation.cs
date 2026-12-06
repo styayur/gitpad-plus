@@ -59,7 +59,7 @@ public sealed partial class VaultStore
             var current=inspected.Versions[0].Markdown;
             Commit(request.Id,File.Exists(Markdown(request.Id))?Identity.Hash(current):"",request.Markdown,sidecar);
             RecoveryIssues.RemoveAll(i=>i.DocumentId==request.Id);
-            RebuildIndex();return Load(request.Id);
+            RefreshIndex();return Load(request.Id);
         }
     }
 }

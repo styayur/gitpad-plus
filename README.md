@@ -2,11 +2,11 @@
 
 A local-first Markdown journal with calendar navigation, WYSIWYG editing and persistent links. GitPad+ aims to combine native Fluent/Material shells, portable Markdown files and a capability-based TypeScript Plugin SDK. Git history/sync, graphs, canvas, bases and timelines are product goals, not available features.
 
-[简体中文](README.zh-CN.md) · [Specification](docs/PRODUCT-SPEC.md) · [Architecture](docs/ARCHITECTURE.md) · [Acceptance](docs/acceptance/v0.1.0-alpha.1.md)
+[简体中文](README.zh-CN.md) · [Specification](docs/PRODUCT-SPEC.md) · [Architecture](docs/ARCHITECTURE.md) · [Acceptance](docs/acceptance/v0.1.0-alpha.3.md)
 
 ## Status: Early Alpha
 
-Public prereleases and their exact package acceptance evidence are available on the [Releases page](https://github.com/styayur/gitpad-plus/releases). Current source targets `v0.1.0-alpha.2`; the existing alpha.1 release is preserved. Native packages are qualified separately from browser tests, and Android evidence is emulator-only. Do not use an alpha as the sole copy of important notes.
+Public prereleases and their exact package acceptance evidence are available on the [Releases page](https://github.com/styayur/gitpad-plus/releases). Current source targets `v0.1.0-alpha.3`; the existing alpha.1 and alpha.2 releases are preserved. Native packages are qualified separately from browser tests, and Android evidence is emulator-only where native Android checks have run. Do not use an alpha as the sole copy of important notes.
 
 Implemented and tested in the portable core/browser workflow:
 
@@ -18,7 +18,7 @@ Implemented and tested in the portable core/browser workflow:
 - Image import/deduplication, managed-vault path checks, dirty-state protection and a separate clear-data confirmation.
 - Two official SDK plugins, durable plugin settings/object UUIDs, persisted disable preferences, lifecycle disposal, host capabilities and native-core checks on the packaged plugin RPC route.
 
-MAUI 10/WinUI 3/Android shell source and CI builds are provided. The local native probes cover Windows materials, native pickers/bitmap clipboard, URI routing, workspace/plugin restoration, external conflict recovery, disposable clear and large-library rendering; Android probes cover native input, intents, lifecycle and storage. See the [acceptance report](docs/acceptance/v0.1.0-alpha.1.md) for package-specific evidence, measured limits and remaining v0.1 gates. Browser tests are separate from native evidence.
+MAUI 10/WinUI 3/Android shell source and CI builds are provided. The local native probes cover Windows materials, native pickers/bitmap clipboard, URI routing, workspace/plugin restoration, external conflict recovery, disposable clear and large-library rendering; Android probes cover native input, intents, lifecycle and storage. See the [acceptance report](docs/acceptance/v0.1.0-alpha.3.md) for package-specific evidence, measured limits and remaining v0.1 gates. Browser tests are separate from native evidence.
 
 ## Development
 

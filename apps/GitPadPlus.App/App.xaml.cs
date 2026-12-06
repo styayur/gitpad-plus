@@ -6,6 +6,7 @@ public partial class App : Application
         ? Current.UserAppTheme : Current?.RequestedTheme??AppTheme.Light;
     public App()
     {
+        StartupTrace.Mark("app.ctor");
         InitializeComponent();
 #if ANDROID
         Microsoft.Maui.Controls.PlatformConfiguration.AndroidSpecific.Application.SetWindowSoftInputModeAdjust(
@@ -15,8 +16,9 @@ public partial class App : Application
     }
     protected override Window CreateWindow(IActivationState? activationState)
     {
+        StartupTrace.Mark("window.requested");
         var page = new MainPage();
-        var window = new Window(page) { Title = "GitPad+ · 0.1.0-alpha.1", Width = 1200, Height = 850 };
+        var window = new Window(page) { Title = "GitPad+ · 0.1.0-alpha.3", Width = 1200, Height = 850 };
         window.Stopped += (_, _) => page.RequestFlush();
         window.Destroying+=(_,_)=>page.Detach();
 #if WINDOWS
@@ -26,6 +28,7 @@ public partial class App : Application
         {
             if (window.Handler?.PlatformView is Microsoft.UI.Xaml.Window native)
             {
+                StartupTrace.Mark("window.created");
                 ExitDiagnostics.Record("window.created");
                 var finishDispatcherObservation=ExitDiagnostics.ObserveDispatcher(native.DispatcherQueue);
                 native.Closed += (_, _) => {finishDispatcherObservation();ExitDiagnostics.Record("window.closed");};

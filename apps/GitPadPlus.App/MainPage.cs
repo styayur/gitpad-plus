@@ -6,20 +6,22 @@ namespace GitPadPlus.App;
 public sealed class MainPage : ContentPage
 {
     private readonly HybridWebView editor;
-    private readonly Bridge bridge;
+    private readonly Task<Bridge> bridge;
     private readonly SemaphoreSlim requests = new(1, 1);
     private static readonly object vaultGate=new();
     private static VaultStore? sharedVault;
+    private VaultStore? openedVault;
     private Action? detach;
 #if WINDOWS
     private WindowAppearance? appearance;
     private bool appearanceReady;
     public void AttachAppearance(Microsoft.UI.Xaml.Window window,TitleBar titleBar) => appearance = new WindowAppearance(window,titleBar, message=>{if(appearanceReady)editor.SendRawMessage(message);});
 #endif
-    public bool HasUnsavedChanges => bridge.HasUnsavedChanges;
+    public bool HasUnsavedChanges => bridge.IsCompletedSuccessfully && bridge.Result.HasUnsavedChanges;
     public event Action? Flushed;
     public MainPage()
     {
+        StartupTrace.Mark("page.ctor.start");
 #if ANDROID
         // MAUI 10 defaults to edge-to-edge; include soft-input insets so the
         // real HybridWebView viewport shrinks above Android's software keyboard.
@@ -39,18 +41,50 @@ public sealed class MainPage : ContentPage
 #else
         string? trustedBase=null;
 #endif
-        VaultStore vault;
         var vaultPath=Path.GetFullPath(overrideVault??Path.Combine(appData,"Vault"));
-        lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
-        using var registry=typeof(MainPage).Assembly.GetManifestResourceStream("GitPadPlus.PackagedPlugins.json")??throw new InvalidOperationException("Packaged plugin registry missing.");
-        bridge = new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick);
+        // The pair is authoritative on disk; opening it and refreshing the
+        // disposable index is file work that does not need the UI thread.
+        // The WebView below is created in parallel instead of after it.
+        var vaultTask=Task.Run(()=>{
+            VaultStore vault;
+            lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
+            Volatile.Write(ref openedVault,vault);
+            StartupTrace.Mark("vault.ready");
+            return vault;
+        });
         editor = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "index.html" };
+        StartupTrace.Mark("webview.created");
+        var attached=true;
+        var ready=false;
+        void ApplyTheme(){if(Volatile.Read(ref openedVault) is not { } vault||Application.Current is not { } app)return;app.UserAppTheme=vault.GetSettings().Theme switch{"light"=>AppTheme.Light,"dark"=>AppTheme.Dark,_=>AppTheme.Unspecified};
+#if WINDOWS
+            appearance?.Refresh();
+#endif
+#if ANDROID
+            MainActivity.UpdateSystemBars();
+#endif
+        }
+        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Ready"){ready=true;StartupTrace.Mark("app.ready");Activate();
+#if WINDOWS
+            appearanceReady=true;
+            appearance?.Refresh();
+#endif
+        }else if(state=="Flushed")Flushed?.Invoke();else if(state=="EditorReady")StartupTrace.Mark("editor.ready");else if(state=="Settings")ApplyTheme();});
+        bridge=Task.Run(()=>{
+            var vault=vaultTask.GetAwaiter().GetResult();
+            using var registry=typeof(MainPage).Assembly.GetManifestResourceStream("GitPadPlus.PackagedPlugins.json")??throw new InvalidOperationException("Packaged plugin registry missing.");
+            var created=new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick);
+            // Subscribe before the first RPC can observe Ready so the trace
+            // mark and activation routing cannot race the opening task.
+            created.StateChanged+=stateChanged;
+            MainThread.BeginInvokeOnMainThread(()=>{try{ApplyTheme();}catch(Exception ex)when(ex is IOException or JsonException){/* Settings RPC reports retained corrupt data without blocking the editor. */}});
+            return created;
+        });
         Action? showNativeCalendar=null;
 #if WINDOWS
         var editorHost=new Grid();editorHost.Add(editor);
-        var nativeFileDrop=new NativeFileDrop(editorHost,editor,vault);
+        var nativeFileDrop=new NativeFileDrop(editorHost,editor,()=>vaultTask.GetAwaiter().GetResult());
 #endif
-        var attached=true;
         editor.RawMessageReceived += async (_, args) =>
         {
             var message = args.Message;
@@ -63,30 +97,15 @@ public sealed class MainPage : ContentPage
             await requests.WaitAsync();
             try
             {
-                var response = await Task.Run(() => bridge.Handle(message));
+                var handler = await bridge;
+                var response = await Task.Run(() => handler.Handle(message));
                 MainThread.BeginInvokeOnMainThread(() => {if(attached)editor.SendRawMessage(response);});
             }
             finally { requests.Release(); }
         };
-        var ready=false;
         void Activate() => MainThread.BeginInvokeOnMainThread(()=>{if(attached&&ready&&ActivationRouter.Take() is string uri)editor.SendRawMessage(JsonSerializer.Serialize(new {type="navigate",uri}));});
         ActivationRouter.Changed+=Activate;
-        void ApplyTheme(){if(Application.Current is not null)Application.Current.UserAppTheme=vault.GetSettings().Theme switch{"light"=>AppTheme.Light,"dark"=>AppTheme.Dark,_=>AppTheme.Unspecified};
-#if WINDOWS
-            appearance?.Refresh();
-#endif
-#if ANDROID
-            MainActivity.UpdateSystemBars();
-#endif
-        }
-        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Ready"){ready=true;Activate();
-#if WINDOWS
-            appearanceReady=true;
-            appearance?.Refresh();
-#endif
-        }else if(state=="Flushed")Flushed?.Invoke();else if(state=="Settings")ApplyTheme();});
-        bridge.StateChanged+=stateChanged;
-        detach=()=>{attached=false;ActivationRouter.Changed-=Activate;bridge.StateChanged-=stateChanged;
+        detach=()=>{attached=false;ActivationRouter.Changed-=Activate;if(bridge.IsCompletedSuccessfully)bridge.Result.StateChanged-=stateChanged;
 #if WINDOWS
             ExitDiagnostics.Record("detach.started");
             nativeFileDrop.Dispose();
@@ -95,7 +114,6 @@ public sealed class MainPage : ContentPage
             ExitDiagnostics.Record("detach.completed");
 #endif
         };
-        try{ApplyTheme();}catch(Exception ex)when(ex is IOException or JsonException){/* Settings RPC reports retained corrupt data without blocking the editor. */}
         var nativeCalendar = new CalendarHost { HeightRequest = 300, IsVisible=false };
         nativeCalendar.DateSelected += date => editor.SendRawMessage(JsonSerializer.Serialize(new { type = "native-date", date = date.ToString("yyyy-MM-dd") }));
 #if WINDOWS
@@ -129,6 +147,7 @@ public sealed class MainPage : ContentPage
         grid.Add(editor, 0, 1);
 #endif
         Content = grid;
+        StartupTrace.Mark("page.ctor.end");
     }
     public void RequestFlush() => MainThread.BeginInvokeOnMainThread(() => editor.SendRawMessage("{\"type\":\"flush\"}"));
     public void Detach()=>Interlocked.Exchange(ref detach,null)?.Invoke();
