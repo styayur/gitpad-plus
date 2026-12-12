@@ -14,40 +14,62 @@ on:
       candidate_run_id:
         description: Successful workflow run containing a release-candidate artifact and actual native evidence
         required: false
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 jobs:
+  source:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - name: Validate accepted source and real main CI before checking out code
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.source_commit }}
+          OPERATION: ${{ inputs.operation }}
+        run: |
+          [[ "$EXPECTED" =~ ^[0-9a-f]{40}$ ]]
+          current="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [[ "$OPERATION" == build ]]; then
+            test "$EXPECTED" = "$GITHUB_SHA"
+            test "$EXPECTED" = "$current"
+          else
+            test "$EXPECTED" = "$(gh api "repos/$GITHUB_REPOSITORY/compare/$EXPECTED...$current" --jq .merge_base_commit.sha)"
+          fi
+          gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f head_sha="$EXPECTED" -f status=success --jq \
+            '[.workflow_runs[] | select(.event == "push" or .event == "workflow_dispatch") | select(.head_repository.full_name == .repository.full_name)] | length' |
+            grep -Eq '^[1-9][0-9]*$'
+
   build:
+    needs: source
     if: inputs.operation == 'build'
     runs-on: windows-latest
     environment: android-alpha-signing
     timeout-minutes: 60
-    env:
-      GITPAD_ANDROID_PASSWORD: ${{ secrets.GITPAD_ANDROID_PASSWORD }}
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_commit }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
-      - name: Require exact clean main and successful corresponding CI
+      - name: Verify checkout and set native tool paths
         shell: pwsh
         env:
-          GH_TOKEN: ${{ github.token }}
           EXPECTED: ${{ inputs.source_commit }}
         run: |
-          $head=(git rev-parse HEAD).Trim()
-          if($head -ne $env:EXPECTED -or (gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha) -ne $head){throw 'Candidate is not exact current main'}
-          $runs=gh run list --repo $env:GITHUB_REPOSITORY --workflow ci.yml --commit $head --limit 20 --json headSha,conclusion,status | ConvertFrom-Json
-          if(!($runs | Where-Object {$_.headSha -eq $head -and $_.conclusion -eq 'success' -and $_.status -eq 'completed'})){throw 'Corresponding main CI is not successful'}
+          if ((git rev-parse HEAD).Trim() -cne $env:EXPECTED) { throw 'Unexpected candidate checkout' }
           "JAVA_HOME=$env:JAVA_HOME_21_X64" >> $env:GITHUB_ENV
           "NUGET_PACKAGES=$env:USERPROFILE\.nuget\packages" >> $env:GITHUB_ENV
-      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: platform-tools platforms;android-36 build-tools;36.0.0
       - name: Prepare pinned tools and all locked graphs
@@ -65,20 +87,34 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: ./scripts/verify-native-dependencies.ps1
-      - name: Restore existing signing identity and build immutable packages
+      - name: Build Windows package without accessing Android credentials
+        shell: pwsh
+        run: |
+          ./scripts/build-windows-release.ps1 -OutputDirectory artifacts/candidate-packages/windows
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Require the source to remain current before Android signing
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED: ${{ inputs.source_commit }}
+        run: |
+          $current = gh api "repos/$env:GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha
+          if ($LASTEXITCODE -or $current -cne $env:EXPECTED) { throw 'Main changed before signing' }
+      - name: Build and sign Android package using the existing identity
         shell: pwsh
         env:
           KEYSTORE: ${{ secrets.GITPAD_ANDROID_KEYSTORE }}
+          GITPAD_ANDROID_PASSWORD: ${{ secrets.GITPAD_ANDROID_PASSWORD }}
         run: |
-          $key=Join-Path $env:RUNNER_TEMP 'gitpad-release.keystore'
-          [IO.File]::WriteAllBytes($key,[Convert]::FromBase64String($env:KEYSTORE))
+          if (!$env:KEYSTORE -or !$env:GITPAD_ANDROID_PASSWORD) { throw 'Existing Android signing credentials are required' }
+          $key = Join-Path $env:RUNNER_TEMP 'gitpad-release.keystore'
           try {
-            ./scripts/build-windows-release.ps1 -OutputDirectory artifacts/candidate-packages/windows
-            if($LASTEXITCODE){exit $LASTEXITCODE}
+            [IO.File]::WriteAllBytes($key, [Convert]::FromBase64String($env:KEYSTORE))
+            Remove-Item Env:KEYSTORE
             ./scripts/build-android-release.ps1 -KeystorePath $key -SigningPasswordEnvironmentVariable GITPAD_ANDROID_PASSWORD -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory artifacts/candidate-packages/android
-            if($LASTEXITCODE){exit $LASTEXITCODE}
-          } finally {Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue}
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          } finally { Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: native-candidate-packages
@@ -98,13 +134,18 @@ jobs:
             artifacts/workload-payload-comparison/
             public/THIRD_PARTY_LICENSES.txt
   verify:
+    needs: source
     if: inputs.operation != 'build'
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           ref: ${{ inputs.source_commit }}
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
       - name: Verify successful candidate run belongs to this commit
@@ -113,13 +154,13 @@ jobs:
           EXPECTED: ${{ inputs.source_commit }}
           RUN_ID: ${{ inputs.candidate_run_id }}
         run: |
-          gh run view "$RUN_ID" --json headSha,conclusion > run.json
-          node -e 'const r=JSON.parse(require("fs").readFileSync("run.json"));if(r.headSha!==process.env.EXPECTED||r.conclusion!=="success")process.exit(1)'
-          gh run list --workflow ci.yml --commit "$EXPECTED" --limit 1 --json headSha,conclusion > ci.json
-          node -e 'const r=JSON.parse(require("fs").readFileSync("ci.json"));if(r[0]?.headSha!==process.env.EXPECTED||r[0]?.conclusion!=="success")process.exit(1)'
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED"
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID" > run.json
+          node -e 'const r=JSON.parse(require("fs").readFileSync("run.json")); if(r.head_sha!==process.env.EXPECTED||r.head_branch!=="main"||r.path!==".github/workflows/candidate-upload.yml"||r.event!=="workflow_dispatch"||r.conclusion!=="success"||r.head_repository?.full_name!==process.env.GITHUB_REPOSITORY)throw Error("Untrusted candidate upload run")'
           gh run download "$RUN_ID" --name release-candidate --dir release-candidate
       - name: Install APK verification tools
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: build-tools;36.0.0
       - name: Verify APK tool availability
@@ -128,7 +169,7 @@ jobs:
         env:
           SOURCE_COMMIT: ${{ inputs.source_commit }}
         run: node scripts/release-gate.mjs release-candidate
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: verified-candidate
           path: release-candidate/

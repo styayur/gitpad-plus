@@ -14,23 +14,23 @@ on:
         description: Optional successful exact-source package-build run to test without rebuilding its APK
         required: false
         default: ''
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 jobs:
   refresh:
     if: inputs.refresh_locks || inputs.verify_dependencies
     runs-on: windows-latest
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
       - run: |
           $refresh='${{ inputs.refresh_locks }}' -eq 'true'
           ./scripts/refresh-dotnet.ps1 -Scope all -Refresh:$refresh -InstallWorkloads
         shell: pwsh
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         if: inputs.verify_dependencies
         with:
           node-version-file: .node-version
@@ -45,12 +45,12 @@ jobs:
           pnpm install --frozen-lockfile
           if($LASTEXITCODE){exit $LASTEXITCODE}
           ./scripts/verify-native-dependencies.ps1
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always() && inputs.verify_dependencies
         with:
           name: native-dependency-evidence
           path: artifacts/
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: inputs.refresh_locks
         with:
           name: refreshed-dotnet-locks
@@ -58,65 +58,142 @@ jobs:
             **/packages.lock.json
             apps/GitPadPlus.App/packages.windows.lock.json
             apps/GitPadPlus.App/packages.android.lock.json
-  android-build:
-    if: ${{ !inputs.refresh_locks && !inputs.verify_dependencies }}
+  android-source:
+    if: github.ref == 'refs/heads/main' && !inputs.refresh_locks && !inputs.verify_dependencies
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Confirm the dispatch uses exact main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+
+  sign-regression-apk:
+    needs: android-source
+    if: inputs.candidate_run_id == ''
     environment: android-alpha-signing
     runs-on: ubuntu-latest
     timeout-minutes: 45
-    env:
-      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
-      GITPAD_ANDROID_PASSWORD: ${{ secrets.GITPAD_ANDROID_PASSWORD }}
-      GITPAD_ANDROID_CERTIFICATE_SHA256: ${{ secrets.GITPAD_ANDROID_CERTIFICATE_SHA256 }}
+    permissions:
+      contents: read
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version-file: .node-version
-      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
         with:
           global-json-file: global.json
-      - name: Restore the existing release signing identity
-        env:
-          KEYSTORE: ${{ secrets.GITPAD_ANDROID_KEYSTORE }}
-        run: |
-          umask 077
-          printf '%s' "$KEYSTORE" | base64 --decode > "$RUNNER_TEMP/gitpad-release.keystore"
-          echo "GITPAD_ANDROID_KEY_PATH=$RUNNER_TEMP/gitpad-release.keystore" >> "$GITHUB_ENV"
-          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
-      - name: Provision Android command-line tools
-        uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
         with:
           packages: platform-tools
           log-accepted-android-sdk-licenses: false
-      - name: Install pinned native workload and editor
+      - name: Install pinned native workload and editor without signing credentials
         run: |
-          if [ -z "$CANDIDATE_RUN_ID" ]; then
-            npm install --global corepack@0.34.6
-            corepack enable
-            corepack install --global pnpm@12.16.1
-            pnpm install --frozen-lockfile
-            pnpm build
-            dotnet workload install maui-android --version "$(node -p 'JSON.parse(require("fs").readFileSync("eng/toolchain.json")).workloadSetVersion')"
-          fi
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+          npm install --global corepack@0.34.6
+          corepack enable
+          corepack install --global pnpm@12.16.1
+          pnpm install --frozen-lockfile
+          pnpm build
+          dotnet workload install maui-android --version "$(node -p 'JSON.parse(require("fs").readFileSync("eng/toolchain.json")).workloadSetVersion')"
           yes | sdkmanager --licenses > /dev/null || test "${PIPESTATUS[1]}" = 0
           sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - name: Confirm exact source before loading release credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
       - name: Build signed universal Release candidate
+        env:
+          KEYSTORE: ${{ secrets.GITPAD_ANDROID_KEYSTORE }}
+          GITPAD_ANDROID_PASSWORD: ${{ secrets.GITPAD_ANDROID_PASSWORD }}
+        run: |
+          [[ -n "$KEYSTORE" && -n "$GITPAD_ANDROID_PASSWORD" ]]
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/gitpad-release.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          mkdir -p artifacts/android
+          dotnet publish apps/GitPadPlus.App -c Release -f net10.0-android -p:GitPadTargetFramework=net10.0-android -p:GitPadAndroidReleaseUniversal=true -p:RestoreLockedMode=true -p:GitPadSourceCommit="$GITHUB_SHA" -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$key" -p:AndroidSigningKeyAlias=gitpadplus-release -p:AndroidSigningStorePass=env:GITPAD_ANDROID_PASSWORD -p:AndroidSigningKeyPass=env:GITPAD_ANDROID_PASSWORD -o artifacts/android/publish
+          mapfile -t packages < <(find artifacts/android/publish -name '*Signed.apk')
+          test "${#packages[@]}" = 1
+          cp "${packages[0]}" artifacts/android/GitPadPlus-Android-Release.apk
+          cd artifacts/android
+          sha256sum GitPadPlus-Android-Release.apk > SHA256SUMS.txt
+          printf '%s\n' "$GITHUB_SHA" > source-commit.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-regression-apk
+          path: |
+            artifacts/android/GitPadPlus-Android-Release.apk
+            artifacts/android/SHA256SUMS.txt
+            artifacts/android/source-commit.txt
+          if-no-files-found: error
+
+  android-build:
+    needs: [android-source, sign-regression-apk]
+    if: >-
+      always() && needs.android-source.result == 'success' &&
+      (needs.sign-regression-apk.result == 'success' || inputs.candidate_run_id != '')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+    env:
+      CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - name: Read the existing public signing identity
+        run: |
+          fingerprint="$(node -p 'require("./eng/android-signing.json").certificateSha256')"
+          [[ "$fingerprint" =~ ^[0-9a-f]{64}$ ]]
+          echo "GITPAD_ANDROID_CERTIFICATE_SHA256=$fingerprint" >> "$GITHUB_ENV"
+          echo "JAVA_HOME=$JAVA_HOME_21_X64" >> "$GITHUB_ENV"
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Install Android verification tools
+        run: |
+          yes | sdkmanager --licenses > /dev/null || test "${PIPESTATUS[1]}" = 0
+          sdkmanager 'platforms;android-36' 'build-tools;36.0.0'
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: inputs.candidate_run_id == ''
+        with:
+          name: signed-regression-apk
+          path: artifacts/android
+      - name: Check exact same-run signed package
         if: inputs.candidate_run_id == ''
         run: |
-          mkdir -p artifacts/android
-          dotnet publish apps/GitPadPlus.App -c Release -f net10.0-android -p:GitPadTargetFramework=net10.0-android -p:GitPadAndroidReleaseUniversal=true -p:RestoreLockedMode=true -p:GitPadSourceCommit="$GITHUB_SHA" -p:AndroidKeyStore=true -p:AndroidSigningKeyStore="$GITPAD_ANDROID_KEY_PATH" -p:AndroidSigningKeyAlias=gitpadplus-release -p:AndroidSigningStorePass=env:GITPAD_ANDROID_PASSWORD -p:AndroidSigningKeyPass=env:GITPAD_ANDROID_PASSWORD -o artifacts/android/publish
-          apk=$(find artifacts/android/publish -name '*Signed.apk')
-          test "$(printf '%s\n' "$apk" | wc -l)" = 1
-          cp "$apk" artifacts/android/GitPadPlus-Android-Release.apk
+          cd artifacts/android
+          test "$(cat source-commit.txt)" = "$GITHUB_SHA"
+          sha256sum --strict --check SHA256SUMS.txt
           echo "GITPAD_ANDROID_APK=artifacts/android/GitPadPlus-Android-Release.apk" >> "$GITHUB_ENV"
       - name: Download immutable APK from the exact-source package run
         if: inputs.candidate_run_id != ''
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          test "$CANDIDATE_RUN_ID" -eq "$CANDIDATE_RUN_ID"
+          [[ "$CANDIDATE_RUN_ID" =~ ^[0-9]+$ ]]
           gh api "repos/$GITHUB_REPOSITORY/actions/runs/$CANDIDATE_RUN_ID" > package-run.json
-          node -e 'const r=JSON.parse(require("fs").readFileSync("package-run.json"));if(r.head_sha!==process.env.GITHUB_SHA||r.conclusion!=="success"||r.path!==".github/workflows/release.yml")throw Error("Package run is not accepted exact-source build")'
+          node -e 'const r=JSON.parse(require("fs").readFileSync("package-run.json"));if(r.head_sha!==process.env.GITHUB_SHA||r.conclusion!=="success"||r.path!==".github/workflows/release.yml"||r.event!=="workflow_dispatch"||r.head_branch!=="main"||r.head_repository?.full_name!==process.env.GITHUB_REPOSITORY)throw Error("Package run is not accepted exact-source build")'
           gh run download "$CANDIDATE_RUN_ID" --name native-candidate-packages --dir artifacts/download
           mkdir -p artifacts/android
           apk=$(find artifacts/download -name GitPadPlus-Android-Release.apk)
@@ -151,7 +228,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Exercise actual native lifecycle, keyboard, trash and source recovery
-        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d
+        uses: ReactiveCircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
           target: google_apis
@@ -166,11 +243,8 @@ jobs:
           mkdir -p artifacts/android
           timeout 15s adb logcat -d > artifacts/android/post-emulator-logcat.log || true
           timeout 15s adb pull /sdcard/Android/data/io.github.styayur.gitpadplus/files/acceptance/ artifacts/android/post-emulator-screenshots || true
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
           name: android-native-evidence
           path: artifacts/android/
-      - name: Remove ephemeral signing material
-        if: always()
-        run: rm -f "$RUNNER_TEMP/gitpad-release.keystore"
