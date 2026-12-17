@@ -283,15 +283,56 @@ void(async()=>{
       await wait(300);
       check('Selection uses the current target editor',editor.isConnected);
       checks.push({name:'Selection before toolbar touch',quote:getSelection()?.toString(),focusedElement:document.activeElement?.tagName,editorSelection:editor.pmViewDesc?.view?.state.selection.toJSON()});
-      const bold=button('Bold');bold.scrollIntoView({block:'nearest',inline:'nearest'});const boldRect=bold.getBoundingClientRect();
-      NativeAcceptance.press(boldRect.x+boldRect.width/2,boldRect.y+boldRect.height/2,innerWidth,80);
+      const bold=button('Bold');
+      bold.scrollIntoView({block:'nearest',inline:'nearest'});
+      const point=await until(()=>{
+        const rect=bold.getBoundingClientRect();
+        const x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+        const visible=Math.min(innerHeight,NativeAcceptance.visibleViewportHeight(innerWidth));
+        // Browser layout and the native IME finish resizing on different frames.
+        return y>=0&&y<visible&&bold.contains(document.elementFromPoint(x,y))?{x,y}:null;
+      },'Bold button visible above the native keyboard');
+      NativeAcceptance.press(point.x,point.y,innerWidth,80);
       await until(()=>[...paragraph.querySelectorAll('strong')].some(node=>node.textContent==='quote 中文'),'native format touch applied to selected quote');
       check('Native formatting keeps the selected text and editor instance',editor.isConnected&&getSelection()?.toString()==='quote 中文');
       check('Native formatting strip stays at the visible IME',NativeAcceptance.keyboardVisible()&&Math.abs(document.querySelector('.format-toolbar').getBoundingClientRect().bottom-innerHeight)<=1);
 
-      const actions=document.querySelector('summary[aria-label="Note actions"]');if(actions){const ar=actions.getBoundingClientRect();NativeAcceptance.press(ar.x+ar.width/2,ar.y+ar.height/2,innerWidth,80);await until(()=>actions.parentElement.open,'note actions expanded');}const linkButton=button('Selection link');linkButton.scrollIntoView({block:'center'});await wait(300);const rect=linkButton.getBoundingClientRect();NativeAcceptance.press(rect.x+rect.width/2,rect.y+rect.height/2,innerWidth,80);
-      await until(()=>{const alert=document.querySelector('.message')?.textContent;if(alert?.includes('Error'))throw Error(alert);return alert?.includes('Link copied');},'selection link copied by native touch');
-      const link=NativeAcceptance.clipboardText();check('Persistent selection link copied',link.includes('?selection='));
+      const touchPoint=async label=>{
+        let previous;
+        const target=await until(()=>{
+          const node=label==='Note actions'?document.querySelector('summary[aria-label="Note actions"]'):button(label);
+          if(!node)return null;
+          const rect=node.getBoundingClientRect(),x=rect.x+rect.width/2,y=rect.y+rect.height/2;
+          const visible=Math.min(innerHeight,NativeAcceptance.visibleViewportHeight(innerWidth));
+          if(y<0||y>=visible||!node.contains(document.elementFromPoint(x,y))){
+            previous=undefined;
+            node.scrollIntoView({block:'nearest'});
+            return null;
+          }
+          const stable=previous?.node===node&&Math.abs(previous.x-x)<=1&&Math.abs(previous.y-y)<=1;
+          previous={node,x,y};
+          return stable?previous:null;
+        },label+' visible and settled on the native viewport');
+        NativeAcceptance.press(target.x,target.y,innerWidth,80);
+      };
+      const actions=document.querySelector('summary[aria-label="Note actions"]');
+      if(actions){
+        await touchPoint('Note actions');
+        await until(()=>actions.parentElement.open,'note actions expanded');
+      }
+      await touchPoint('Selection link');
+      await until(()=>{
+        const alert=document.querySelector('.message')?.textContent;
+        if(alert?.includes('Error'))throw Error(alert);
+        return alert?.includes('Link copied');
+      },'selection link copied by native touch');
+
+      const prefix='gitpadplus://note/'+note.header.id+'?selection=';
+      const link=await until(()=>{
+        const value=NativeAcceptance.clipboardText();
+        return value.startsWith(prefix)&&value.length>prefix.length?value:null;
+      },'native clipboard contains the selection URI for the current note',24);
+      check('Persistent selection link copied',link.includes('?selection='));
       NativeAcceptance.openUri(link);
       await until(()=>document.querySelector('[role=alert]')?.textContent.includes('Selection located.'),'selection restored through Android intent');
       check('Selection quote restored after editor reconstruction',getSelection()?.toString()==='quote 中文');

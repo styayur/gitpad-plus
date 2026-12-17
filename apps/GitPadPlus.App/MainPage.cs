@@ -73,7 +73,11 @@ public sealed class MainPage : ContentPage
         bridge=Task.Run(()=>{
             var vault=vaultTask.GetAwaiter().GetResult();
             using var registry=typeof(MainPage).Assembly.GetManifestResourceStream("GitPadPlus.PackagedPlugins.json")??throw new InvalidOperationException("Packaged plugin registry missing.");
-            var created=new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick);
+            Func<string, byte[], string?>? saveMarkdown = null;
+#if WINDOWS
+            saveMarkdown = (filename, bytes) => NativeFilePicker.SaveMarkdown(filename, bytes, Window, vault.Root);
+#endif
+            var created=new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick,saveMarkdown);
             // Subscribe before the first RPC can observe Ready so the trace
             // mark and activation routing cannot race the opening task.
             created.StateChanged+=stateChanged;

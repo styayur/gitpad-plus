@@ -54,7 +54,7 @@ function nativeFixture(t, metadata) {
   write(root, 'eng/toolchain.json', {nativeRuntimePins: {
     windowsRuntimeVersion: '1.0.0',
     windowsSdkReferenceVersion: '1.0.0',
-    androidMonoRuntimeVersion: '1.0.0',
+    androidRuntimeVersion: '1.0.0',
     androidRuntimeGlueVersion: '1.0.0'
   }});
   write(root, 'artifacts/SBOM.spdx.json', {
@@ -63,17 +63,33 @@ function nativeFixture(t, metadata) {
     packages: [],
     relationships: []
   });
-  write(root, 'assets.json', {targets: {}, libraries: {}});
+  const runtimePackages = [
+    'Microsoft.NETCore.App.Runtime.win-x64',
+    'Microsoft.WindowsDesktop.App.Runtime.win-x64',
+    'Microsoft.AspNetCore.App.Runtime.win-x64',
+    'Microsoft.NETCore.App.Runtime.android-arm64',
+    'Microsoft.NETCore.App.Runtime.android-x64'
+  ];
+  write(root, 'assets.json', {
+    project: {frameworks: {synthetic: {
+      downloadDependencies: [...runtimePackages, 'Microsoft.Windows.SDK.NET.Ref'].map(name => ({
+        name, version: '[1.0.0, 1.0.0]'
+      }))
+    }}},
+    targets: {},
+    libraries: {}
+  });
   write(root, 'docs/licenses/windows-sdk-license.rtf', '{\\rtf1 Synthetic SDK fixture}');
   write(root, 'docs/licenses/katex-fonts-OFL-1.1.txt', 'SIL OPEN FONT LICENSE synthetic fixture');
-  packageMetadata(root, 'Microsoft.NETCore.App.Runtime.win-x64', '<license type="expression">MIT</license>');
+  for (const name of runtimePackages) {
+    packageMetadata(root, name, '<license type="expression">MIT</license>');
+  }
   packageMetadata(root, 'Microsoft.Windows.SDK.NET.Ref', metadata);
   for (const abi of ['android-arm64', 'android-x64']) {
-    for (const name of [`Microsoft.NETCore.App.Runtime.Mono.${abi}`, `Microsoft.Android.Runtime.Mono.36.${abi}`]) {
-      const folder = packageMetadata(root, name, '<license type="expression">MIT</license>');
-      write(root, `${folder}/fixture.dll`, 'synthetic payload');
-      write(root, `dotnet/packs/${name}/1.0.0/fixture.dll`, 'synthetic payload');
-    }
+    const name = `Microsoft.Android.Runtime.CoreCLR.37.${abi}`;
+    const folder = packageMetadata(root, name, '<license type="expression">MIT</license>');
+    write(root, `${folder}/fixture.dll`, 'synthetic payload');
+    write(root, `dotnet/packs/${name}/1.0.0/fixture.dll`, 'synthetic payload');
   }
   return root;
 }
@@ -113,6 +129,7 @@ test('native license filenames decode XML entities once', t => {
   const text = 'Redistribution and use in source and binary forms\nmay not be used to endorse or promote';
   write(root, `${folder}/${filename}`, text);
   write(root, 'assets.json', {
+    ...JSON.parse(readFileSync(join(root, 'assets.json'))),
     targets: {synthetic: {'Microsoft.Web.WebView2/1.0.0': {}}},
     libraries: {'Microsoft.Web.WebView2/1.0.0': {type: 'package'}}
   });
