@@ -27,8 +27,8 @@
     <EmbeddedResource Include="$(GitPadPackagedRegistry)" LogicalName="GitPadPlus.PackagedPlugins.json"/>
     <PackageReference Include="Microsoft.Maui.Controls"/>
     <ProjectReference Include="../../src/GitPadPlus.Core/GitPadPlus.Core.csproj" GlobalPropertiesToRemove="RuntimeIdentifier;RuntimeIdentifiers;SelfContained"/>
-    <MauiIcon Include="Resources/AppIcon/appicon.svg" Color="#285FC4"/>
-    <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#285FC4" BaseSize="128,128"/>
+    <MauiIcon Include="Resources/AppIcon/appicon.svg" ForegroundFile="Resources/AppIcon/appiconfg.svg" Color="#23262B"/>
+    <MauiSplashScreen Include="Resources/Splash/splash.svg" Color="#23262B" BaseSize="128,128"/>
     <MauiAsset Include="../../web-dist/**/*" LogicalName="wwwroot/%(RecursiveDir)%(Filename)%(Extension)"/>
   </ItemGroup>
   <ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">

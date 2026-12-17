@@ -210,8 +210,17 @@ test('native drop retains its text position across cursor movement, edits, zoom 
 
 test('external Markdown is compared, archived and explicitly reconciled through the UI',async({page,request})=>{
   const note=await call(request,'documents.create',{date:fixtureDate(),title:'External recovery'});
-  await page.goto('/');await page.getByRole('navigation',{name:'Notes'}).locator('.open-note').click();await expect(page.locator('.ProseMirror')).toBeVisible();await page.getByRole('button',{name:'Save',exact:true}).click();
-  appendFileSync(join(process.env.GITPAD_TEST_VAULT!,'Journal',note.header.id+'.md'),'External 中文\n');
+  await page.goto('/');
+  await page.getByRole('navigation',{name:'Notes'}).locator('.open-note').click();
+  const editor=page.locator('.ProseMirror');
+  await expect(editor).toBeVisible();
+  await editor.fill('Retained original text');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  // Establish a durable starting version before modifying the file outside the app.
+  const notePath=join(process.env.GITPAD_TEST_VAULT!,'Journal',note.header.id+'.md');
+  await expect.poll(()=>readFileSync(notePath,'utf8')).toContain('Retained original text');
+  await expect(page.locator('footer [role=status]')).toHaveText('Local: Saved');
+  appendFileSync(notePath,'\nExternal 中文\n');
   await page.getByRole('button',{name:'Check recovery'}).click();await page.getByRole('button',{name:'Compare retained versions'}).click();
   await expect(page.getByRole('dialog',{name:'Reconcile external changes'})).toBeVisible();const merged=page.getByRole('textbox',{name:'Merged Markdown'});await expect(merged).toContainText('External 中文');
   await page.getByRole('button',{name:'Archive versions and apply'}).click();await expect(page.getByRole('dialog',{name:'Reconcile external changes'})).toBeHidden();await expect(page.locator('.ProseMirror')).toContainText('External 中文');

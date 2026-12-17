@@ -63,39 +63,45 @@ test('plugin controls wait for the native operation before accepting another cha
   await page.reload();await page.getByRole('button',{name:'Settings',exact:true}).click();await expect(page.getByLabel('Official toolbar',{exact:true})).toBeChecked();
 });
 
-test('editor, toolbar and status fit desktop, narrow and reduced keyboard viewports',async({page})=>{
+test('editor, toolbar and status fit desktop and narrow desktop viewports',async({page})=>{
   await page.goto('/');await page.getByRole('button',{name:'New note',exact:true}).click();await expect(page.locator('.ProseMirror')).toBeVisible();
   await page.locator('.ProseMirror').fill('A page with 中文 and a long line that should wrap at every writing width.');
-  for(const [width,height]of [[1920,1080],[1440,960],[1366,768],[1280,720],[1000,720],[960,720],[800,720],[761,850],[760,850],[393,852],[320,640],[393,430]]){
+  for(const [width,height]of [[1920,1080],[1440,960],[1366,768],[1280,720],[1000,720],[960,720],[800,720],[761,850]]){
     await page.setViewportSize({width,height});
     const rect=await page.locator('.editor-pane').boundingBox();expect(rect,`${width}x${height}`).not.toBeNull();expect(rect!.height).toBeGreaterThan(80);
     expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
     await expect(page.getByRole('textbox',{name:'Note title',exact:true})).toBeVisible();
     const toolbar=await page.getByRole('toolbar',{name:'Formatting'}).boundingBox();
-    if(width<=760){
-      expect(toolbar!.y).toBeGreaterThanOrEqual(rect!.y+rect!.height-1);
-      expect(toolbar!.y+toolbar!.height).toBe(height);
-    }else expect(toolbar!.y+toolbar!.height).toBeLessThanOrEqual(rect!.y+1);
+    expect(toolbar!.y+toolbar!.height).toBeLessThanOrEqual(rect!.y+1);
     await expect(page.locator('footer [role=status]')).toBeVisible();
   }
 });
 
-test('stacked writing panes remain editable and keyboard-scrollable on narrow and short screens',async({page,request},testInfo)=>{
+test('mobile dual panes stay editable and keyboard-safe on narrow and short screens',async({page,request},testInfo)=>{
   const now=new Date(),date=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-${String(now.getDate()).padStart(2,'0')}`;
   const first=await call(request,'documents.create',{date,title:'Primary narrow page'}),second=await call(request,'documents.create',{date,title:'Secondary narrow page'});
-  await page.goto('/');await page.getByRole('navigation',{name:'Notes'}).locator('.open-note').filter({hasText:'Primary narrow page'}).click();
-  await expect(page.locator('.ProseMirror')).toHaveCount(1);await page.getByRole('combobox',{name:'Open beside'}).selectOption(second.header.id);await expect(page.locator('.ProseMirror')).toHaveCount(2);
+  await page.setViewportSize({width:320,height:640});
+  await page.goto('/');await page.getByRole('button',{name:'Search',exact:true}).click();
+  await page.locator('.open-note').filter({hasText:'Primary narrow page'}).click();
+  await page.getByLabel('Note actions',{exact:true}).click();await page.getByRole('combobox',{name:'Open beside in menu',exact:true}).selectOption(second.header.id);
+  await page.getByRole('button',{name:'First document',exact:true}).click();
+  await expect(page.locator('.ProseMirror')).toHaveCount(2);
   for(const [width,height]of [[320,640],[393,430]]){
-    await page.setViewportSize({width,height});const workspace=page.getByRole('main',{name:'Writing workspace'});
-    for(const pane of await page.locator('.editor-pane').all())expect((await pane.boundingBox())!.height).toBeGreaterThanOrEqual(120);
-    await workspace.focus();await page.keyboard.press('Home');await page.keyboard.press('PageDown');
-    await expect.poll(()=>workspace.evaluate(node=>node.scrollTop)).toBeGreaterThan(0);
-    await page.locator('.ProseMirror').first().fill(`Primary ${width}`);await page.locator('.ProseMirror').last().fill(`Secondary ${width}`);
-    await page.getByRole('button',{name:'Save second pane',exact:true}).click();
+    await page.setViewportSize({width,height});
+    const visible=page.locator('.mobile-editor-slot:not([hidden])');
+    expect((await visible.locator('.editor-pane').boundingBox())!.height).toBeGreaterThanOrEqual(120);
+    for(const [pane,label,title]of [['First document','Primary','Primary narrow page'],['Second document','Secondary','Secondary narrow page']] as const){
+      await page.getByRole('button',{name:pane,exact:true}).click();
+      await expect(page.getByRole('textbox',{name:'Note title',exact:true})).toHaveValue(title);
+      await expect(visible.locator('.ProseMirror')).toBeVisible();
+      await visible.locator('.ProseMirror').fill(`${label} ${width}`);
+    }
+    await page.keyboard.press('Control+s');
     await expect.poll(async()=>(await call(request,'documents.load',{id:second.header.id})).body).toContain(`Secondary ${width}`);
     await expect.poll(async()=>(await call(request,'documents.load',{id:first.header.id})).body).toContain(`Primary ${width}`);
-    await expect(page.locator('footer [role=status]')).toBeInViewport();expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
-    await page.screenshot({path:testInfo.outputPath(`stacked-${width}-${height}.png`)});
+    await expect(page.getByRole('navigation',{name:'Primary'})).toBeInViewport();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth&&document.documentElement.scrollHeight<=innerHeight)).toBe(true);
+    await page.screenshot({path:testInfo.outputPath(`mobile-dual-${width}-${height}.png`)});
   }
 });
 
@@ -122,6 +128,7 @@ test('native appearance notifications preserve content and choose readable accen
 });
 
 test('writing chrome stays reachable at 100, 125, 150 and 200 percent render scale',async({browser},testInfo)=>{
+  test.setTimeout(150_000);
   for(const scale of [1,1.25,1.5,2]){
     const context=await browser.newContext({viewport:{width:Math.floor(1920/scale),height:Math.floor(1080/scale)},deviceScaleFactor:scale});
     const page=await context.newPage();await page.goto('/');await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
@@ -136,46 +143,85 @@ test('writing chrome stays reachable at 100, 125, 150 and 200 percent render sca
 });
 
 
-test('mobile writing uses one compact title row and a viewport docked command strip',async({page,request})=>{
+test('mobile zero-scroll workspace keeps month calendar, day list and docked commands reachable',async({page,request})=>{
   await page.setViewportSize({width:320,height:640});
   const note=await call(request,'documents.create',{date:fixtureDate(),title:'A long mobile journal title that must yield to its actions'});
   await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const calendarPage=page.locator('.calendar-page');
+  await expect(calendarPage).toBeVisible();
+  expect(await calendarPage.locator('.calendar button').count()).toBeGreaterThanOrEqual(28);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight)).toBe(true);
+  await page.getByRole('button',{name:'Notes',exact:true}).click();
   await page.locator('nav[aria-label=Notes] button').filter({hasText:note.header.title}).click();
   const title=page.getByRole('textbox',{name:'Note title',exact:true});
-  await expect(title).toBeVisible();
-  await expect(page.locator('.app-header')).toBeHidden();
-  for(const name of ['Calendar','Save'])await expect(page.getByRole('button',{name,exact:true})).toBeVisible();
+  await expect(title).toHaveValue(note.header.title);
+  await expect(page.locator('.app-header')).toHaveCount(0);
+  await expect(page.locator('footer')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'Save',exact:true})).toBeVisible();
   await expect(page.getByLabel('Note actions',{exact:true})).toBeVisible();
-  const strip=page.getByRole('toolbar',{name:'Formatting'});
-  await expect(strip).toBeVisible();
+  const toolbar=page.getByRole('toolbar',{name:'Formatting'});
+  await expect(toolbar).toBeVisible();
+  for(const category of ['Text','Block','Insert','View'])await expect(toolbar.getByRole('button',{name:category+' commands'})).toBeVisible();
+  await toolbar.getByRole('button',{name:'Insert commands'}).click();
+  const panel=page.locator('.command-panel');
+  await expect(panel).toBeVisible();
+  await expect(panel.getByRole('button',{name:'Image',exact:true})).toBeVisible();
+  await panel.getByRole('button',{name:'Close command panel'}).click();
+  await expect(panel).toHaveCount(0);
   for(const height of [640,430,640]){
     await page.setViewportSize({width:320,height});
-    const metrics=await strip.evaluate(node=>{
-      const rect=node.getBoundingClientRect();
-      const status=document.querySelector('footer')!.getBoundingClientRect();
-      return {bottom:rect.bottom,top:rect.top,height:rect.height,statusBottom:status.bottom,viewport:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth};
+    const metrics=await page.evaluate(()=>{
+      const dock=document.querySelector('.mobile-command-dock')!.getBoundingClientRect();
+      const nav=document.querySelector('.mobile-nav')!.getBoundingClientRect();
+      const body=document.querySelector('.mobile-body')!.getBoundingClientRect();
+      return {dockBottom:dock.bottom,navTop:nav.top,navBottom:nav.bottom,bodyHeight:body.height,viewport:innerHeight,overflow:document.documentElement.scrollWidth>innerWidth};
     });
-    expect(metrics.bottom).toBe(metrics.viewport);
-    expect(metrics.statusBottom).toBeLessThanOrEqual(metrics.top);
-    expect(metrics.height).toBe(48);
+    expect(metrics.navBottom).toBeCloseTo(metrics.viewport,0);
+    expect(metrics.dockBottom).toBeLessThanOrEqual(metrics.navTop+1);
+    expect(metrics.bodyHeight).toBeGreaterThan(120);
     expect(metrics.overflow).toBe(false);
   }
-  await page.screenshot({path:'artifacts/ui-v11-mobile-320.png'});
+  await page.screenshot({path:'artifacts/ui-alpha3-mobile-320.png'});
 });
 
-test('mobile overflow exposes settings and calendar returns to writing',async({page,request})=>{
+test('mobile more page exposes settings and calendar returns to writing',async({page,request})=>{
   await page.setViewportSize({width:320,height:640});
   const note=await call(request,'documents.create',{date:fixtureDate(),title:'Mobile navigation'});
   await page.goto('/');
-  await page.locator('nav[aria-label=Notes] button').filter({hasText:note.header.title}).click();
-  await page.getByLabel('Note actions',{exact:true}).click();
-  await page.getByRole('button',{name:'Settings',exact:true}).click();
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await expect(page.locator('.more-page')).toBeVisible();
+  await page.getByRole('button',{name:'Settings, plugins and appearance'}).click();
   await expect(page.getByRole('dialog',{name:'Settings',exact:true})).toBeVisible();
   await page.keyboard.press('Escape');
+  await expect(page.getByRole('dialog',{name:'Settings',exact:true})).toHaveCount(0);
   await page.getByRole('button',{name:'Calendar',exact:true}).click();
-  await expect(page.getByRole('complementary',{name:'Calendar navigation'})).toBeVisible();
-  await page.getByRole('button',{name:'Back to writing',exact:true}).click();
-  await expect(page.getByRole('textbox',{name:'Note title',exact:true})).toBeVisible();
+  await expect(page.locator('.calendar-page')).toBeVisible();
+  await page.getByRole('button',{name:'Notes',exact:true}).click();
+  await expect(page.locator('nav[aria-label=Notes] button').filter({hasText:note.header.title})).toBeVisible();
+  await page.locator('nav[aria-label=Notes] button').filter({hasText:note.header.title}).click();
+  await expect(page.getByRole('textbox',{name:'Note title',exact:true})).toHaveValue(note.header.title);
+});
+
+test('mobile dual-document panes switch between first and second notes',async({page,request})=>{
+  await page.setViewportSize({width:393,height:700});
+  const first=await call(request,'documents.create',{date:fixtureDate(),title:'First mobile note'});
+  const second=await call(request,'documents.create',{date:fixtureDate(),title:'Second mobile note'});
+  await page.goto('/');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
+  await page.locator('nav[aria-label=Notes] button').filter({hasText:first.header.title}).click();
+  await page.getByLabel('Note actions',{exact:true}).click();
+  await page.getByRole('combobox',{name:'Open beside in menu',exact:true}).selectOption(second.header.id);
+  const title=page.getByRole('textbox',{name:'Note title',exact:true});
+  await expect(page.locator('.mobile-editor-slot .ProseMirror')).toHaveCount(2);
+  await expect(page.getByRole('button',{name:'Second document',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(title).toHaveValue(second.header.title);
+  await page.getByRole('button',{name:'First document',exact:true}).click();
+  await expect(title).toHaveValue(first.header.title);
+  await page.getByRole('button',{name:'Second document',exact:true}).click();
+  await page.getByRole('button',{name:'Close second pane',exact:true}).click();
+  await expect(page.locator('.mobile-editor-slot .ProseMirror')).toHaveCount(1);
+  await expect(page.getByRole('button',{name:'First document',exact:true})).toHaveCount(0);
 });
 
 
@@ -197,6 +243,7 @@ test('mobile swipe reveals trash while vertical movement and short drags preserv
   await page.setViewportSize({width:393,height:700});
   await call(request,'documents.create',{date:fixtureDate(),title:'Swipe fixture'});
   await page.goto('/');
+  await page.getByRole('button',{name:'Search',exact:true}).click();
   const row=page.locator('.note-row').filter({hasText:'Swipe fixture'});
   for(const end of [{x:290,y:210},{x:280,y:110},{x:200,y:110}]){
     await row.dispatchEvent('pointerdown',{pointerType:'touch',clientX:300,clientY:110});

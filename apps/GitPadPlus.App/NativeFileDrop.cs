@@ -17,7 +17,7 @@ internal sealed class NativeFileDrop : IDisposable
 {
     private readonly HybridWebView hybrid;
     private readonly Microsoft.Maui.Controls.Grid host;
-    private readonly VaultStore vault;
+    private readonly Func<VaultStore> vault;
     private readonly DragEventHandler dragOverHandler,dropHandler;
     private UIElement? target;
     private WebView2? view;
@@ -25,7 +25,7 @@ internal sealed class NativeFileDrop : IDisposable
     private bool disposed, busy;
     private sealed record ImportedImage(string filename, string path);
 
-    public NativeFileDrop(Microsoft.Maui.Controls.Grid host,HybridWebView hybrid,VaultStore vault)
+    public NativeFileDrop(Microsoft.Maui.Controls.Grid host,HybridWebView hybrid,Func<VaultStore> vault)
     {
         this.host=host;this.hybrid=hybrid;this.vault=vault;
         // Keep the same projected WinRT delegate objects for Add/RemoveHandler.
@@ -87,7 +87,7 @@ internal sealed class NativeFileDrop : IDisposable
                 var buffer=new byte[16384];int count;
                 while((count=await input.ReadAsync(buffer))>0){total+=count;if(total>16_000_000)throw new ArgumentException("Drop exceeds image import limit.");await output.WriteAsync(buffer.AsMemory(0,count));}
                 if(disposed)return;
-                var bytes=output.ToArray();var path=await Task.Run(()=>vault.ImportImage(file.Name,bytes));
+                var bytes=output.ToArray();var path=await Task.Run(()=>vault().ImportImage(file.Name,bytes));
                 images.Add(new(file.Name,path));
             }
             result=new{type="native-drop-complete",id,files=images};

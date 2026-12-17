@@ -124,6 +124,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
                 if (exportBytes.Length > 4_000_000) throw new ArgumentException("Markdown exceeds export limit.");
                 return Element((saveMarkdown ?? throw new InvalidOperationException("Native save picker unavailable."))(export.Filename, exportBytes));
             case "app.ready": StateChanged?.Invoke("Ready"); return Element(true);
+            case "app.editorReady": StateChanged?.Invoke("EditorReady"); return Element(true);
             case "app.flushed":
                 if(HasUnsavedChanges)throw new InvalidOperationException("Unsaved changes remain.");
                 StateChanged?.Invoke("Flushed");return Element(true);
@@ -156,7 +157,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "workspace.get": return Element(store.GetWorkspace());
             case "workspace.save": return Element(store.SetWorkspace(Get<WorkspaceState>(parameters)));
             case "git.status": return Element(new GitStatus());
-            case "recovery.list": store.RebuildIndex(); return Element(store.RecoveryIssues.ToArray());
+            case "recovery.list": store.RefreshIndex(); return Element(store.RecoveryIssues.ToArray());
             case "recovery.inspect": return Element(store.InspectRecovery(Get<IdParams>(parameters).Id));
             case "recovery.reconcile": return Element(store.Reconcile(Get<ReconcileRequest>(parameters)));
             case "media.import":

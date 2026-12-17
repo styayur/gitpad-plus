@@ -19,6 +19,7 @@ import type { DocumentSession } from './session';
 import type { Settings } from '../bridge/types';
 import '@milkdown/crepe/theme/common/style.css';
 import '@milkdown/crepe/theme/frame.css';
+import { markEditorReady } from '../app/startup';
 
 export interface EditorHandle { command(name: string): void; selectionLink(): string | null; blockLink(): string | null; repairSelection(id:string): boolean; navigate(target: {block?: string; selection?: string}): string }
 export function Editor({session, settings, handle, upload, imageUrl, pasteImage,pickImage}: {session: DocumentSession; settings: Settings; handle: (value: EditorHandle | null) => void; upload: (file: File) => Promise<string>; imageUrl: (path: string) => Promise<string>;pasteImage:()=>Promise<string>;pickImage?:()=>Promise<string|null>}) {
@@ -132,6 +133,7 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
         if(transaction.docChanged||tails.length)view.dispatch(transaction.setMeta(blockKey,'restoreSavedTail').setMeta('addToHistory',false));
       });
       initialized = true; setReady(true);
+      markEditorReady();
       // Persist reconstructed identities without normalizing the untouched source.
       capture(session.body);
       handle({

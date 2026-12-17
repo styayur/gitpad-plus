@@ -2,6 +2,9 @@
 using System.Diagnostics;
 using System.Text.Json;
 using GitPadPlus.Core;
+using GitPadPlus.Benchmarks;
+
+if (StartupFixture.TryRun(args)) return;
 
 if (args.Length == 4 && args[0] == "--verify-close-fixture")
 {

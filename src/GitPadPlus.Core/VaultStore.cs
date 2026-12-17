@@ -248,9 +248,9 @@ public sealed partial class VaultStore
         {
             using var connection = Connect();
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, tags TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notes_date ON notes(date); CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED,title,body);";
+            command.CommandText = "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, tags TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notes_date ON notes(date); CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED,title,body); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, markdown_length INTEGER NOT NULL, markdown_ticks INTEGER NOT NULL, anchor_length INTEGER NOT NULL, anchor_ticks INTEGER NOT NULL, issue TEXT NULL);";
             command.ExecuteNonQuery();
-            RebuildIndex();
+            RefreshIndex();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
         {
@@ -267,36 +267,117 @@ public sealed partial class VaultStore
             using (var command = connection.CreateCommand())
             {
                 command.Transaction=transaction;
-                command.CommandText = "DELETE FROM notes; DELETE FROM search;";
+                command.CommandText = "DELETE FROM notes; DELETE FROM search; DELETE FROM files;";
                 command.ExecuteNonQuery();
             }
             foreach (var file in Directory.EnumerateFiles(Safe("Journal"), "*.md"))
             {
                 _ = Safe("Journal", Path.GetFileName(file));
-                if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) { RecoveryIssues.Add(new(null, "UnknownFilename")); continue; }
-                try { var note = Load(id); Project(connection,transaction,note.Header, note.Body); }
-                catch (Exception ex) when (ex is IOException or ArgumentException) { if (!RecoveryIssues.Any(i => i.DocumentId == id)) RecoveryIssues.Add(new(id, "MetadataMismatch")); }
+                if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) { AddIssueOnce(null, "UnknownFilename"); continue; }
+                try
+                {
+                    var note = Load(id);
+                    RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
+                    Project(connection,transaction,note.Header, note.Body,StampOf(id));
+                }
+                catch (Exception ex) when (ex is IOException or ArgumentException) { RecordIndexIssue(connection,transaction,id); }
             }
             transaction.Commit();
         }
+    }
+    // Unchanged pairs are recognised by both file stamps (length + last-write
+    // time) without reopening them. Any read still verifies hashes and heads;
+    // this only decides whether a disposable projection row needs rebuilding.
+    public void RefreshIndex()
+    {
+        lock (gate)
+        {
+            using var connection=Connect();
+            using var transaction=connection.BeginTransaction();
+            var stored = new Dictionary<Guid, FileStamp>();
+            using (var command = connection.CreateCommand())
+            {
+                command.Transaction = transaction;
+                command.CommandText = "SELECT id,markdown_length,markdown_ticks,anchor_length,anchor_ticks,issue FROM files";
+                using var reader = command.ExecuteReader();
+                while (reader.Read())
+                    stored[Guid.Parse(reader.GetString(0))] = new(reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetString(5));
+            }
+            var seen = new HashSet<Guid>();
+            foreach (var file in Directory.EnumerateFiles(Safe("Journal"), "*.md"))
+            {
+                _ = Safe("Journal", Path.GetFileName(file));
+                if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) { AddIssueOnce(null, "UnknownFilename"); continue; }
+                seen.Add(id);
+                var stamp = StampOf(id);
+                if (stored.TryGetValue(id, out var previous) && previous == stamp) { if (previous.Issue is not null) AddIssueOnce(id, previous.Issue); continue; }
+                try
+                {
+                    var note = Load(id);
+                    RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
+                    Project(connection, transaction, note.Header, note.Body, stamp);
+                }
+                catch (Exception ex) when (ex is IOException or ArgumentException) { RecordIndexIssue(connection, transaction, id); }
+            }
+            foreach (var id in stored.Keys.Where(id => !seen.Contains(id)))
+            {
+                using var command = connection.CreateCommand();
+                command.Transaction = transaction;
+                command.CommandText = "DELETE FROM notes WHERE id=$id; DELETE FROM search WHERE id=$id; DELETE FROM files WHERE id=$id;";
+                command.Parameters.AddWithValue("$id", id.ToString());
+                command.ExecuteNonQuery();
+                RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
+            }
+            transaction.Commit();
+        }
+    }
+    private sealed record FileStamp(long MarkdownLength, long MarkdownTicks, long AnchorLength, long AnchorTicks, string? Issue = null);
+    private FileStamp StampOf(Guid id)
+    {
+        var markdown = new FileInfo(Markdown(id));
+        var anchor = new FileInfo(AnchorPath(id));
+        return new(markdown.Exists ? markdown.Length : -1, markdown.Exists ? markdown.LastWriteTimeUtc.Ticks : -1,
+            anchor.Exists ? anchor.Length : -1, anchor.Exists ? anchor.LastWriteTimeUtc.Ticks : -1);
+    }
+    private void AddIssueOnce(Guid? id, string code)
+    {
+        if (!RecoveryIssues.Any(i => i.DocumentId == id && i.Code == code)) RecoveryIssues.Add(new(id, code));
+    }
+    private void RecordIndexIssue(SqliteConnection connection, SqliteTransaction transaction, Guid id)
+    {
+        AddIssueOnce(id, "MetadataMismatch");
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = "DELETE FROM notes WHERE id=$id; DELETE FROM search WHERE id=$id; INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,'MetadataMismatch');";
+        var stamp = StampOf(id);
+        command.Parameters.AddWithValue("$id", id.ToString());
+        command.Parameters.AddWithValue("$length", stamp.MarkdownLength);
+        command.Parameters.AddWithValue("$ticks", stamp.MarkdownTicks);
+        command.Parameters.AddWithValue("$anchorLength", stamp.AnchorLength);
+        command.Parameters.AddWithValue("$anchorTicks", stamp.AnchorTicks);
+        command.ExecuteNonQuery();
     }
     private void Project(DocumentHeader header, string body)
     {
         using var connection = Connect();
         using var transaction = connection.BeginTransaction();
-        Project(connection,transaction,header,body);
+        Project(connection,transaction,header,body,StampOf(header.Id));
         transaction.Commit();
     }
-    private static void Project(SqliteConnection connection,SqliteTransaction transaction,DocumentHeader header,string body)
+    private static void Project(SqliteConnection connection,SqliteTransaction transaction,DocumentHeader header,string body,FileStamp stamp)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT OR REPLACE INTO notes VALUES($id,$date,$title,$tags); DELETE FROM search WHERE id=$id; INSERT INTO search VALUES($id,$title,$body);";
+        command.CommandText = "INSERT OR REPLACE INTO notes VALUES($id,$date,$title,$tags); DELETE FROM search WHERE id=$id; INSERT INTO search VALUES($id,$title,$body); INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,NULL);";
         command.Parameters.AddWithValue("$id", header.Id.ToString());
         command.Parameters.AddWithValue("$date", header.Date);
         command.Parameters.AddWithValue("$title", header.Title);
         command.Parameters.AddWithValue("$tags", Json(header.Tags));
         command.Parameters.AddWithValue("$body", body);
+        command.Parameters.AddWithValue("$length", stamp.MarkdownLength);
+        command.Parameters.AddWithValue("$ticks", stamp.MarkdownTicks);
+        command.Parameters.AddWithValue("$anchorLength", stamp.AnchorLength);
+        command.Parameters.AddWithValue("$anchorTicks", stamp.AnchorTicks);
         command.ExecuteNonQuery();
     }
     public NoteSummary[] List(string? date = null, string? search = null)
@@ -327,7 +408,7 @@ public sealed partial class VaultStore
             DurableWrite(Path.Combine(trash, "deleted.json"), Json(new DeleteMarker(id, revision)));
             File.Move(Markdown(id), Path.Combine(trash, "document.md"), true);
             File.Move(AnchorPath(id), Path.Combine(trash, "sidecar.json"), true);
-            RebuildIndex();
+            RefreshIndex();
         }
     }
     public AppSettings GetSettings() => File.Exists(Safe(".gitpad", "settings.json")) ? Read<AppSettings>(Safe(".gitpad", "settings.json")) : new();
