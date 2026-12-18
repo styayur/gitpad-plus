@@ -6,6 +6,10 @@ Write Markdown journal entries by date, edit two notes side by side and link to 
 
 **Early alpha (v0.1.0-alpha.3).** Keep a separate backup of the entire vault. Windows ZIP builds are unsigned and require WebView2. Android evidence is limited to emulators. See the [package-specific checks](docs/acceptance/v0.1.0-alpha.3.md) before relying on a build.
 
+![Calendar and two open journal entries](docs/design/calm-precision/ui-v11/windows-two-pane-baseline.png)
+
+*Windows development build · 0.1.0-alpha.1*
+
 ## Explore a disposable vault
 
 1. Select a day in the calendar and create two notes. Open them in separate panes.

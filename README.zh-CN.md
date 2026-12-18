@@ -6,6 +6,10 @@
 
 **早期测试版 v0.1.0-alpha.3。** 请另行备份整个笔记库。Windows ZIP 未签名，需要 WebView2。Android 验证仅限模拟器，各安装包的实测范围见[验收报告](docs/acceptance/v0.1.0-alpha.3.md)。
 
+![日历与同时打开的两篇日记](docs/design/calm-precision/ui-v11/windows-two-pane-baseline.png)
+
+*Windows 开发版 · 0.1.0-alpha.1*
+
 ## 用临时笔记库体验
 
 1. 在日历中选择一天，新建两篇笔记，在两个窗格中分别打开。
