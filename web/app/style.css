@@ -222,6 +222,7 @@ nav[aria-label=Notes] .open-note{position:relative;background:var(--journal-canv
   .mobile-save-state{font-size:11px;color:var(--ink-meta);white-space:nowrap}
   .mobile-save-state[data-state=SaveError]{color:var(--notice-danger)}
   .mobile-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--page-paper);border-radius:0}
+  .mobile-index{flex:none;padding:2px 16px;color:var(--ink-meta);font-size:12px;line-height:16px}
   .mobile-page{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:0 16px}
   .calendar-page .month{margin:8px 0 0}
   .calendar-page .month h2{font-size:17px}
@@ -274,4 +275,9 @@ nav[aria-label=Notes] .open-note{position:relative;background:var(--journal-canv
   main:has(.secondary-pane)>.tabs{grid-area:tabs}
   main:has(.secondary-pane)>.primary-pane{grid-area:first;min-height:0;display:flex;flex-direction:column;overflow:hidden}
   main:has(.secondary-pane)>.secondary-pane{grid-area:second;min-height:0;border-top:0;border-left:2px solid var(--line-control);resize:none}
+}
+
+/* Keep seven 44px day targets on a 320px phone without horizontal scrolling. */
+@media(max-width:340px){
+  .calendar-page .calendar,.calendar-page .weekdays{margin-inline:-10px}
 }
