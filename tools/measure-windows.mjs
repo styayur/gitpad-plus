@@ -13,7 +13,7 @@ const [dir, scenario, n, binary, generator] = process.argv.slice(2);
 const count = Number(n);
 if (platform()!=='win32' || !dir || existsSync(dir) || !Number.isInteger(count) || count<1 || count>10000 ||
     !binary || basename(binary)!=='GitPadPlus.App.exe' || !generator ||
-    !['1','100','10000','dual','disabled','250k','1m','mixed','images','anchors'].includes(scenario))
+    !['1','resize','100','10000','dual','disabled','250k','1m','mixed','images','anchors'].includes(scenario))
   throw Error('Expected Windows, new directory, supported fixture, positive sample count, app exe and Release generator DLL');
 const exe = resolve(binary), out = resolve(dir), seed = join(out,'seed'), vault = join(seed,'Vault');
 const powershell = (...args) => execFileSync('pwsh.exe',['-NoProfile','-NonInteractive',...args],
@@ -21,7 +21,7 @@ const powershell = (...args) => execFileSync('pwsh.exe',['-NoProfile','-NonInter
 powershell('-Command',"if(Get-Process -Name GitPadPlus.App -ErrorAction SilentlyContinue){throw 'Already running'}");
 mkdirSync(out,{recursive:true});
 for (const mode of ['--fixture','--verify-fixture'])
-  execFileSync('dotnet',[generator,mode,seed,scenario],{windowsHide:true});
+  execFileSync('dotnet',[generator,mode,seed,scenario==='resize'?'1':scenario],{windowsHide:true});
 const profile = join(out,'Profile');
 const raw = entry=>appendFileSync(join(out,'samples.jsonl'),JSON.stringify(entry)+'\n');
 const hash = path=>createHash('sha256').update(readFileSync(path)).digest('hex');
@@ -76,8 +76,9 @@ try {
   }
   const catalog=scenario==='10000'?await measureCatalog(page):undefined;
   if(catalog)sample('catalog');
+  const windowSizes=scenario==='resize'?await measureWindowChanges(page):undefined;
   if(errors.length) throw Error(JSON.stringify(errors));
-  result={env,webview:browser.version(),written,catalog,keydownToFrameTaskMs:distribution(latency),
+  result={env,webview:browser.version(),written,catalog,windowSizes,keydownToFrameTaskMs:distribution(latency),
     ...(switches.length?{switchToEditableMs:distribution(switches)}:{})};
 } catch(error) {
   raw({failed:true,message:String(error)});
@@ -180,4 +181,31 @@ async function measureCatalog(page) {
     }
   },count);
   return Object.fromEntries(Object.entries(metrics).map(([k,v])=>[k,distribution(v)]));
+}
+
+async function measureWindowChanges(page) {
+  const rows=[];
+  const writer=page.locator('.ProseMirror[contenteditable=true]:visible');
+  const saved=await writer.textContent();
+  if(!saved)throw Error('Expected nonempty saved note');
+  for(const width of [1120,660,920]) {
+    const info=JSON.parse(powershell('-File','scripts/size-test-window.ps1',
+      '-HostProcessId',String(child.pid),'-Executable',exe,'-Width',String(width)));
+    await page.waitForFunction(previous=>innerWidth!==previous,rows.at(-1)?.innerWidth);
+    await sleep(500);
+    await writer.waitFor({state:'visible'});
+    const view=await writer.evaluate(element=>{
+      const pane=element.closest('.editor-pane').getBoundingClientRect();
+      return {innerWidth,innerHeight,devicePixelRatio,pane:pane.toJSON(),
+        mobile:!!document.querySelector('.shell[data-mobile=true]'),
+        overflow:document.documentElement.scrollWidth-innerWidth};
+    });
+    const row={...info,...view,unchanged:saved===await writer.textContent()};
+    raw({windowSize:row});
+    rows.push(row);
+    if(!row.unchanged||row.pane.height<120||row.pane.width<=0||row.overflow>1||
+       row.mobile!==(width===660)||row.mobile!==(row.innerWidth<=760))
+      throw Error('Visible native layout or saved contents did not survive resize');
+  }
+  return rows;
 }

@@ -39,11 +39,37 @@ async function launch(binary=exe,vaultRoot=vault,browserProfile=profile){
   const server=createServer();await new Promise(done=>server.listen(0,'127.0.0.1',done));const port=server.address().port;await new Promise(done=>server.close(done));
   child=spawn(binary,[],{cwd:dirname(binary),env:{...process.env,GITPAD_ACCEPTANCE_VAULT:vaultRoot,WEBVIEW2_USER_DATA_FOLDER:browserProfile,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`},stdio:'ignore'});
   child.on('error',error=>writeFileSync(join(out,'process-error.txt'),String(error)));
-  for(let attempt=0;attempt<120;attempt++){
+  // WebView may open its local port before it can answer the full CDP
+  // handshake. Bound the whole operation and retain the failing stage.
+  const connection={baseline:binary!==exe,attempts:0,outcomes:{}};
+  const started=performance.now(),deadline=started+120000;
+  while(performance.now()<deadline){
     if(child.exitCode!==null)throw Error('Native application exited before its WebView initialized: '+child.exitCode);
-    try{browser=await chromium.connectOverCDP(`http://127.0.0.1:${port}`,{timeout:500});break;}catch{await wait(500);}
+    connection.attempts++;
+    try{
+      browser=await chromium.connectOverCDP(`http://127.0.0.1:${port}`,{timeout:Math.max(1,Math.min(5000,deadline-performance.now()))});
+      break;
+    }catch(error){
+      const kind=String(error).match(/ECONNREFUSED|ECONNRESET|ETIMEDOUT|Timeout|socket hang up/i)?.[0]??'other';
+      connection.outcomes[kind]=(connection.outcomes[kind]??0)+1;
+      await wait(500);
+    }
   }
-  if(!browser?.isConnected())throw Error('Native WebView2 CDP endpoint missing');
+  if(!browser?.isConnected()){
+    connection.elapsedMs=performance.now()-started;
+    try{
+      // Only emit window state and counts belonging to this test profile.
+      const script=[
+        '$app=Get-Process -Id '+child.pid,
+        "$owned=@(Get-CimInstance Win32_Process -Filter \"Name='msedgewebview2.exe'\" | Where-Object {$_.CommandLine -and $_.CommandLine.IndexOf($env:GITPAD_TEST_PROFILE,[StringComparison]::OrdinalIgnoreCase) -ge 0})",
+        '@{window=($app.MainWindowHandle -ne 0);responding=$app.Responding;webviewProcesses=$owned.Count;session=$app.SessionId}|ConvertTo-Json -Compress'
+      ].join(';');
+      connection.host=JSON.parse(execFileSync('pwsh.exe',['-NoProfile','-Command',script],
+        {windowsHide:true,timeout:10000,encoding:'utf8',env:{...process.env,GITPAD_TEST_PROFILE:browserProfile}}));
+    }catch{connection.host=null;}
+    writeFileSync(join(out,'webview-connection-failure.json'),JSON.stringify(connection,null,2));
+    throw Error('Native WebView2 CDP endpoint missing');
+  }
   for(let attempt=0;attempt<60;attempt++){page=browser.contexts().flatMap(context=>context.pages()).find(item=>item.url()!=='about:blank');if(page)break;await wait(500);}
   if(!page)throw Error('Native application page missing');
   await page.waitForFunction(()=>document.documentElement.dataset.workspaceReady==='true');

@@ -137,3 +137,10 @@ files after each insertion. It records browser heap and DOM counters. A
 switch request is counted separately from an observed hidden tab. Even
 an entire browser run with observed visibility changes cannot establish
 native background, OS reclaim or physical input acceptance.
+
+The Windows scenario `resize` uses a single-note fixture. After the input
+and file checks it uses SetWindowPos on its own process for 1120, 660 and
+920 device-independent pixels. It records GetDpiForWindow and the WebView
+pixel ratio, requires both desktop and mobile layouts, and checks the visible
+editor and saved text. It never changes the display scale. Coverage is limited
+to the actual DPI of the monitor used. A multi-monitor change needs its own test.
