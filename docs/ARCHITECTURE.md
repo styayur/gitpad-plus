@@ -50,3 +50,15 @@ both original files validate, the complete tombstone folder moves atomically
 under .gitpad/restored, and the disposable index is rebuilt. The archive
 preserves the previous deletion transaction. Restoring a different source over
 an occupied identity raises a conflict and retains the source copies.
+
+## Image resolution
+
+The shell accepts exact content-addressed PNG, JPEG and GIF references only.
+Each mounted editor coalesces duplicate reads. Its LRU retains at most 256
+resolutions and 8 MiB of UTF-16 value storage. Native WebViews use a private
+same-origin resource prefix. Two asynchronous readers verify the length, content
+signature, SHA-256 and path before serving bytes. The handler never maps an
+asset directory. Responses disallow persistent caching. A failed read returns
+no image bytes. The protocol v1 compatibility path still accepts media.read,
+with the same validation. Decoded WebView pixel buffers and active DOM nodes
+are outside the resolution cache budget.
