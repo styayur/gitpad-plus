@@ -53,9 +53,9 @@ export class SourceDocument {
 }
 
 /** Keeps untouched top-level source slices exact after an editor serialization. */
-export function preserveSource(previous: string, serialized: string): string {
+export function preserveSource(previous: string, serialized: string, cached?: SourceDocument): string {
   if(previous===serialized)return previous;
-  const before = new SourceDocument(previous), after = new SourceDocument(serialized);
+  const before = cached?.raw === previous ? cached : new SourceDocument(previous), after = new SourceDocument(serialized);
   const semantic = (node: unknown): string => JSON.stringify(node, (key, value: unknown) => key === 'position' ? undefined : value);
   const originals=new Map<string,number[]>(),next=new Map<string,number>();
   before.tree.children.forEach((node,index)=>{const key=semantic(node),queue=originals.get(key)??[];queue.push(index);originals.set(key,queue);});

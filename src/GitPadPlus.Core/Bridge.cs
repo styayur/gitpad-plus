@@ -123,6 +123,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
                 var exportBytes = new System.Text.UTF8Encoding(false, true).GetBytes(export.Text);
                 if (exportBytes.Length > 4_000_000) throw new ArgumentException("Markdown exceeds export limit.");
                 return Element((saveMarkdown ?? throw new InvalidOperationException("Native save picker unavailable."))(export.Filename, exportBytes));
+            case "app.visible": StateChanged?.Invoke("Visible"); return Element(true);
             case "app.ready": StateChanged?.Invoke("Ready"); return Element(true);
             case "app.editorReady": StateChanged?.Invoke("EditorReady"); return Element(true);
             case "app.flushed":
@@ -157,6 +158,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "workspace.get": return Element(store.GetWorkspace());
             case "workspace.save": return Element(store.SetWorkspace(Get<WorkspaceState>(parameters)));
             case "git.status": return Element(new GitStatus());
+            case "recovery.snapshot": return Element(store.StartupIssues());
             case "recovery.list": store.RefreshIndex(); return Element(store.RecoveryIssues.ToArray());
             case "recovery.inspect": return Element(store.InspectRecovery(Get<IdParams>(parameters).Id));
             case "recovery.reconcile": return Element(store.Reconcile(Get<ReconcileRequest>(parameters)));

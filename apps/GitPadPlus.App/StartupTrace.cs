@@ -14,6 +14,15 @@ internal static class StartupTrace
     private static readonly long started = Stopwatch.GetTimestamp();
     private static readonly object gate = new();
 
+    internal static void Request(long queued, long start, string request, string response)
+    {
+        if (string.IsNullOrWhiteSpace(destination)) return;
+        var elapsed = Stopwatch.GetElapsedTime(start);
+        var delay = Stopwatch.GetElapsedTime(queued, start);
+        // Record sizes and timings only. Never log user-controlled RPC values.
+        Mark("bridge.request", FormattableString.Invariant($"queueMs={delay.TotalMilliseconds:F3} executeMs={elapsed.TotalMilliseconds:F3} sent={System.Text.Encoding.UTF8.GetByteCount(request)} received={System.Text.Encoding.UTF8.GetByteCount(response)}"));
+    }
+
     internal static void Mark(string phase, string? detail = null)
     {
         if (string.IsNullOrWhiteSpace(destination)) return;

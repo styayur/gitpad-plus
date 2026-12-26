@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createRoot } from 'react-dom/client';
-import { useEffect, useRef, useState, lazy, Suspense } from 'react';
+import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { RpcClient, NativeTransport } from '../bridge/client';
 import { HttpTransport } from '../bridge/http';
+import { changes, indexByDate, updateSummary, type Change } from './changes';
 import type { Note, Summary, Settings } from '../bridge/types';
 import { DocumentSession } from '../editor/session';
 import type { EditorHandle } from '../editor/Editor';
@@ -13,7 +14,8 @@ import stats from '../../plugins/official-calendar-stats';
 import { packagedPlugins as reviewedBundles } from 'virtual:gitpad-packaged-plugins';
 import type { GitPadPlugin } from '../../packages/sdk/index';
 import './style.css';
-import { Icon, Modal, NoteActions, NoteRow, CommandLabel } from './controls';
+import { SidebarNotes, BesideOptions, useNoteAction } from './SidebarNotes';
+import { Icon, Modal, NoteActions, CommandLabel } from './controls';
 
 const rpc = new RpcClient(import.meta.env.DEV ? new HttpTransport() : new NativeTransport());
 const packagedPlugins=reviewedBundles as GitPadPlugin[];
@@ -33,6 +35,7 @@ function App() {
   const [repairSelection,setRepairSelection]=useState<string|null>(null);
   const [secondary,setSecondary]=useState<DocumentSession|null>(null),secondaryRef=useRef<DocumentSession|null>(null),secondaryEditor=useRef<EditorHandle|null>(null);
   const sessionRef = useRef<DocumentSession|null>(null), editor = useRef<EditorHandle|null>(null), generation=useRef(0), loadGeneration=useRef(0);
+  const [pluginVersion,pluginsChanged] = useState(0);
   const hostRef = useRef<PluginHost|null>(null);
   const activePane = useRef<'primary'|'secondary'>('primary');
   const secondaryGeneration=useRef(0);
@@ -46,7 +49,7 @@ function App() {
   const [recyclingNote,setRecyclingNote]=useState(false);
   const [canSaveMarkdown,setCanSaveMarkdown]=useState(false);
   const [exporting,setExporting]=useState(false);
-  useEffect(()=>{void rpc.call<boolean>('files.canSaveMarkdown').then(setCanSaveMarkdown).catch(()=>{});},[]);
+  useEffect(()=>{if(workspaceRestored)void rpc.call<boolean>('files.canSaveMarkdown').then(setCanSaveMarkdown).catch(()=>{});},[workspaceRestored]);
   const [isMobile,setIsMobile]=useState(()=>mobileQuery()?.matches??false);
   const [mobileView,setMobileView]=useState<'calendar'|'day'|'write'|'search'|'more'>('calendar');
   const [mobilePane,setMobilePane]=useState<'primary'|'secondary'>('primary');
@@ -85,18 +88,74 @@ function App() {
     }catch{/* Other native messages are handled by their own listeners. */}};
     window.addEventListener('HybridWebViewMessageReceived',appearance);return()=>window.removeEventListener('HybridWebViewMessageReceived',appearance);
   },[]);
-  const refresh = async () => { const current = ++loadGeneration.current; const result=await rpc.call<Summary[]>('documents.list',{search:search||null}); if(current===loadGeneration.current){setNotes(result);const byId=new Map(result.map(note=>[note.id,note]));setTabs(before=>{const next=before.map(tab=>byId.get(tab.id)??tab);return next.some((tab,index)=>tab.title!==before[index].title||tab.date!==before[index].date||JSON.stringify(tab.tags)!==JSON.stringify(before[index].tags))?next:before;});} };
+  const currentSearch = useRef(search);
+  currentSearch.current = search;
+  const pendingQuery = useRef<AbortController | null>(null);
+  const refresh = async (restoring = false) => {
+    const current = ++loadGeneration.current;
+    pendingQuery.current?.abort();
+    const query = new AbortController();
+    pendingQuery.current = query;
+    const term = restoring ? '' : currentSearch.current;
+    try {
+      const result = await rpc.call<Summary[]>('documents.list',{search:term || null},query.signal,60_000);
+      if (current !== loadGeneration.current || (!restoring && term !== currentSearch.current)) return;
+      setNotes(result);
+      const byId = new Map(result.map(note => [note.id,note]));
+      setTabs(before => before.reduce((list,tab) => {
+        const value = byId.get(tab.id);
+        return value ? updateSummary(list,value) : list;
+      },before));
+      return byId;
+    } catch (failure) { if (!query.signal.aborted) throw failure; }
+    finally { if (pendingQuery.current === query) pendingQuery.current = null; }
+  };
   if(!hostRef.current) hostRef.current=new PluginHost({
     queryCalendar: (day, pluginId) => rpc.call('plugins.invoke',{pluginId,method:'calendar.query',params:{date:day??null}}),
     readDocument: (id, pluginId) => rpc.call('plugins.invoke',{pluginId,method:'documents.load',params:{id}}),
     editDocument: async () => { throw new Error('No bundled plugin has write permission'); },
     editorCommand: name => (activePane.current==='secondary'&&secondaryEditor.current?secondaryEditor.current:editor.current)?.command(name), theme: () => settings.theme,
-  }, () => redraw(n=>n+1), {
+  }, () => pluginsChanged(n=>n+1), {
     load: pluginId=>rpc.call<PluginData|null>('plugins.storage.read',{pluginId}),
     save: (pluginId,data)=>rpc.call('plugins.storage.write',{pluginId,data}),
   });
   const host=hostRef.current;
-  const updateDirty = () => { redraw(n=>n+1); void rpc.call('documents.dirty',!!sessionRef.current?.dirty||!!secondaryRef.current?.dirty).catch(error); };
+  const reportedDirty = useRef(false);
+  const updateDirty = () => {
+    redraw(n=>n+1);
+    const dirty = !!sessionRef.current?.dirty || !!secondaryRef.current?.dirty;
+    if (dirty === reportedDirty.current) return;
+    reportedDirty.current = dirty;
+    void rpc.call('documents.dirty',dirty).catch(failure=>{
+      if (reportedDirty.current === dirty) reportedDirty.current = !dirty;
+      error(failure);
+    });
+  };
+  function publishChange(kinds: Change[], dates: string[] = []) {
+    if (!kinds.length) return;
+    // Legacy subscribers still receive the event. No document data is broadcast.
+    host.emit('documents.changed', {kinds});
+    for (const kind of kinds) host.emit('documents.'+kind, {});
+    for (const day of new Set(dates)) host.emit('calendar.changed', day);
+  }
+  function createSession(note: Note) {
+    const next: DocumentSession = new DocumentSession(note, async request => {
+      const previous = next.note;
+      const saved = await rpc.call<Note>('documents.save',request,undefined,60_000);
+      const kinds = changes(previous,saved);
+      const {id,title,date,tags} = saved.header;
+      const summary = {id,title,date,tags};
+      if (kinds.includes('title') || kinds.includes('tags') || kinds.includes('date')) {
+        setTabs(list=>updateSummary(list,summary));
+        setNotes(list=>updateSummary(list,summary));
+      }
+      if (kinds.includes('date') || (currentSearch.current && (kinds.includes('body') || kinds.includes('title'))))
+        void refresh().catch(error);
+      publishChange(kinds,kinds.includes('date') ? [previous.header.date,date] : []);
+      return saved;
+    },updateDirty);
+    return next;
+  }
   async function flush() { await sessionRef.current?.flush();await secondaryRef.current?.flush(); }
   async function saveMarkdownAs() {
     const current = sessionRef.current;
@@ -117,8 +176,10 @@ function App() {
     const current=++secondaryGeneration.current;
     try{
       if(id===sessionRef.current?.note.header.id)throw new Error('Choose a different note for the second pane');
-      await flush();const note=await rpc.call<Note>('documents.load',{id});if(current!==secondaryGeneration.current)return;secondaryRef.current?.dispose();
-      const next=new DocumentSession(note,async request=>{const saved=await rpc.call<Note>('documents.save',request,undefined,60_000);void refresh().catch(error);host.emit('documents.changed',{});return saved;},updateDirty);
+      await flush();const note=await rpc.call<Note>('documents.load',{id});if(current!==secondaryGeneration.current)return;
+      if (secondaryRef.current?.dirty || sessionRef.current?.note.header.id===id) throw new Error('Pane changed during load. Save and reopen.');
+      secondaryRef.current?.dispose();
+      const next=createSession(note);
       secondaryRef.current=next;setSecondary(next);
       if(isMobile){setMobilePane('secondary');setMobileView('write');}
     }catch(e){error(e);}
@@ -130,8 +191,9 @@ function App() {
     try {
       if(id===secondaryRef.current?.note.header.id)throw new Error('This note is already open in the second pane. Close that pane before opening it here.');
       await flush(); const note=await rpc.call<Note>('documents.load',{id}); if(current!==generation.current)return;
+      if (sessionRef.current?.dirty || secondaryRef.current?.note.header.id===id) throw new Error('Pane changed during load. Save and reopen.');
       sessionRef.current?.dispose();
-      const next=new DocumentSession(note, async request => { const saved=await rpc.call<Note>('documents.save',request,undefined,60_000); void refresh().catch(error); host.emit('documents.changed',{}); return saved; }, updateDirty);
+      const next=createSession(note);
       sessionRef.current=next; setSession(next);
       setCalendarOpen(false);
       setDate(note.header.date);setMonth(new Date(Number(note.header.date.slice(0,4)),Number(note.header.date.slice(5,7))-1,1));
@@ -140,22 +202,51 @@ function App() {
       if(isMobile){setMobilePane('primary');setMobileView('write');}
     } catch(e){error(e);}
   }
-  useEffect(()=>{ void refresh().catch(error); },[search]);
+  const lastQuery = useRef('');
   useEffect(()=>{
-    void rpc.call<Settings>('settings.get').then(async saved=>{
-      setSettings(saved);setEnabled({toolbar:!saved.disabledPlugins?.includes(toolbar.manifest.id),stats:!saved.disabledPlugins?.includes(stats.manifest.id)});
-      for(const plugin of packagedPlugins)if(!saved.disabledPlugins?.includes(plugin.manifest.id)){
-        await rpc.call('plugins.activate',{pluginId:plugin.manifest.id});await host.activate(plugin,plugin.manifest.permissions);
-      }
-    }).catch(error);
-    void rpc.call<{documentId:string|null;code:string}[]>('recovery.list').then(issues=>{setIssues(issues);if(issues.length)setMessage(`${issues.length} recovery issue(s): original files retained. Open Recovery to compare versions.`);}).catch(error);
-    void(async()=>{try{
-      const saved=await rpc.call<{tabs:string[];activeId:string|null;sequence:number;secondaryId?:string|null}>('workspace.get');workspaceSequence.current=saved.sequence;
-      const available=await rpc.call<Summary[]>('documents.list');setTabs(saved.tabs.map(id=>available.find(n=>n.id===id)).filter((n):n is Summary=>!!n));
-      if(saved.activeId&&available.some(n=>n.id===saved.activeId))await open(saved.activeId);
-      if(saved.secondaryId&&available.some(n=>n.id===saved.secondaryId))await openBeside(saved.secondaryId);
+    if (!workspaceRestored || lastQuery.current === search) return;
+    const timer = setTimeout(()=>{
+      lastQuery.current=search;
+      void refresh().catch(error);
+    }, search ? 100 : 0);
+    return () => clearTimeout(timer);
+  },[search,workspaceRestored]);
+  useEffect(()=>{
+    let alive = true;
+    const frame = requestAnimationFrame(()=>requestAnimationFrame(()=>{
+      if (alive && document.visibilityState==='visible') void rpc.call('app.visible',{},undefined,180_000).catch(error);
+    }));
+    void(async()=>{
+      // A first index build can exceed the ordinary RPC deadline. Never
+      // replace a timed-out workspace with an empty session.
+      const [saved, prefs] = await Promise.all([
+        rpc.call<{tabs:string[];activeId:string|null;sequence:number;secondaryId?:string|null}>('workspace.get',{},undefined,180_000),
+        rpc.call<Settings>('settings.get',{},undefined,180_000)
+      ]);
+      if (!alive) return;
+      workspaceSequence.current=saved.sequence;
+      setSettings(prefs);
+      setEnabled({toolbar:!prefs.disabledPlugins?.includes(toolbar.manifest.id),stats:!prefs.disabledPlugins?.includes(stats.manifest.id)});
+      if (saved.activeId) await open(saved.activeId);
+      if (saved.secondaryId) await openBeside(saved.secondaryId);
+      if (!alive) return;
+      const [available, recoveryIssues] = await Promise.all([
+        refresh(true), rpc.call<{documentId:string|null;code:string}[]>('recovery.snapshot',{},undefined,60_000)
+      ]);
+      if (!alive || !available) return;
+      setTabs(saved.tabs.flatMap(id=>available.get(id) ?? []));
+      setIssues(recoveryIssues);
+      if (recoveryIssues.length) setMessage(`${recoveryIssues.length} recovery issue(s): original files retained. Open Recovery to compare versions.`);
       setWorkspaceRestored(true);
-    }catch(e){error(e);setWorkspaceRestored(true);}})();
+      // Paint the restored workspace before plugin storage and calendar work.
+      await new Promise<void>(done=>requestAnimationFrame(()=>done()));
+      for(const plugin of packagedPlugins)if(alive && !prefs.disabledPlugins?.includes(plugin.manifest.id)){
+        try {
+          await rpc.call('plugins.activate',{pluginId:plugin.manifest.id});
+          if (alive) await host.activate(plugin,plugin.manifest.permissions);
+        } catch (failure) { error(failure); }
+      }
+    })().catch(error);
     const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void flush().catch(error);}};
     const before=(event:BeforeUnloadEvent)=>{if(sessionRef.current?.dirty||secondaryRef.current?.dirty){event.preventDefault();}};
     const visible=()=>{if(document.visibilityState==='hidden')void flush().catch(error);};
@@ -163,7 +254,7 @@ function App() {
     const navigate=(event:Event)=>{void navigateLink((event as CustomEvent<string>).detail);};
     const native=(event:Event)=>{try{const message=JSON.parse((event as CustomEvent<{message:string}>).detail.message);if(message.type==='native-date'){setDate(message.date);setMonth(new Date(Number(message.date.slice(0,4)),Number(message.date.slice(5,7))-1,1));};if(message.type==='navigate')void navigateLink(message.uri);if(message.type==='flush')void flush().then(()=>rpc.call('app.flushed')).catch(error);}catch{/* RPC responses handled by transport. */}};
     window.addEventListener('keydown',key);window.addEventListener('beforeunload',before);document.addEventListener('visibilitychange',visible);window.addEventListener('gitpad-reopen',reopen);window.addEventListener('gitpad-navigate',navigate);window.addEventListener('HybridWebViewMessageReceived',native);
-    return()=>{window.removeEventListener('keydown',key);window.removeEventListener('beforeunload',before);document.removeEventListener('visibilitychange',visible);window.removeEventListener('gitpad-reopen',reopen);window.removeEventListener('gitpad-navigate',navigate);window.removeEventListener('HybridWebViewMessageReceived',native);void host.dispose();sessionRef.current?.dispose();secondaryRef.current?.dispose();};
+    return()=>{alive=false;cancelAnimationFrame(frame);pendingQuery.current?.abort();window.removeEventListener('keydown',key);window.removeEventListener('beforeunload',before);document.removeEventListener('visibilitychange',visible);window.removeEventListener('gitpad-reopen',reopen);window.removeEventListener('gitpad-navigate',navigate);window.removeEventListener('HybridWebViewMessageReceived',native);void host.dispose();sessionRef.current?.dispose();secondaryRef.current?.dispose();};
   },[]);
   useEffect(()=>{document.documentElement.dataset.theme=settings.theme;},[settings]);
   useEffect(()=>{document.documentElement.dataset.workspaceReady=String(workspaceRestored);},[workspaceRestored]);
@@ -177,7 +268,7 @@ function App() {
       if(target.block||target.selection){pendingNavigation.current=target;setMessage('Locating link…');}
     }catch(e){error(e);}
   }
-  async function create(){if(!workspaceRestored)return;try{await flush();const note=await rpc.call<Note>('documents.create',{date,title:'Untitled'});await refresh();host.emit('documents.changed',{});await open(note.header.id);}catch(e){error(e);}}
+  async function create(){if(!workspaceRestored)return;try{await flush();const note=await rpc.call<Note>('documents.create',{date,title:'Untitled'});await refresh();publishChange(['created'],[note.header.date]);await open(note.header.id);}catch(e){error(e);}}
   async function recycle(id:string) {
     if(recycling.current)return;
     recycling.current=true;setRecyclingNote(true);
@@ -190,14 +281,14 @@ function App() {
       if(sessionRef.current?.note.header.id===id){sessionRef.current.dispose();sessionRef.current=null;setSession(null);}
       if(secondaryRef.current?.note.header.id===id){secondaryRef.current.dispose();secondaryRef.current=null;setSecondary(null);}
       setTabs(before=>before.filter(item=>item.id!==id));setExpandedNote(null);setUndoId(id);
-      await refresh();host.emit('documents.changed',{});
+      await refresh();publishChange(['deleted'],[note.header.date]);
     }catch(e){error(e);}finally{recycling.current=false;setRecyclingNote(false);}
   }
   async function restore(id:string) {
     setTrashError('');
     try {
-      await rpc.call('documents.restore',{id});
-      setUndoId(null);await refresh();host.emit('documents.changed',{});
+      const restored=await rpc.call<Note>('documents.restore',{id});
+      setUndoId(null);await refresh();publishChange(['restored'],[restored.header.date]);
       if(trash)setTrash(await rpc.call<Summary[]>('documents.trash'));
     }catch(e){if(trash)setTrashError(String(e));else error(e);}
   }
@@ -220,13 +311,15 @@ function App() {
     finally{pendingPluginIds.current.delete(plugin.manifest.id);setPendingPlugins([...pendingPluginIds.current]);}
   }
   const count = new Date(month.getFullYear(),month.getMonth()+1,0).getDate(), offset=(month.getDay()+6)%7;
-  const visibleNotes=notes.filter(n=>search||n.date===date);
+  const days=useMemo(()=>indexByDate(notes),[notes]);
+  const todayNotes=days.get(date);
+  const visibleNotes=search ? notes : todayNotes ?? [];
   const selectedDate=new Date(date+'T12:00:00');
   const today=()=>{const now=new Date();setDate(iso(now));setMonth(new Date(now.getFullYear(),now.getMonth(),1));};
   const mobileActive=isMobile&&mobilePane==='secondary'?secondary:session;
   const runActiveCommand=(name:string)=>{if(mobilePane==='secondary')secondaryEditor.current?.command(name);else editor.current?.command(name);};
   const commandName=(id:string)=>id.split(':').at(-1)??id;
-  const toolbarCommands=[...host.commands.values()].filter(c=>c.toolbar);
+  const toolbarCommands=useMemo(()=>[...host.commands.values()].filter(c=>c.toolbar),[host,pluginVersion]);
   const textCommandIds=new Set(['bold','italic','underline','strike','mark','color','link']);
   const blockCommandIds=new Set(['bullet','fold','expandAll','collapseAll']);
   const groupedCommands:{id:string;label:string;commands:typeof toolbarCommands;editor:[string,string][]}[]=[
@@ -237,12 +330,21 @@ function App() {
   ];
   const extraCommands=toolbarCommands.filter(c=>!textCommandIds.has(commandName(c.id))&&!blockCommandIds.has(commandName(c.id)));
   if(extraCommands.length)groupedCommands.push({id:'more',label:'More',commands:extraCommands,editor:[]});
-  const calendarGrid=<><div className="weekdays" aria-hidden="true">{['M','T','W','T','F','S','S'].map((s,i)=><span key={i}>{s}</span>)}</div><div className="calendar" ref={calendar} onKeyDown={calendarKey}>{Array.from({length:offset},(_,i)=><span key={'blank'+i}/>)}{Array.from({length:count},(_,i)=>{const day=iso(new Date(month.getFullYear(),month.getMonth(),i+1));const notesCount=notes.filter(n=>n.date===day).length;const decoration=[...host.decorations.values()].find(d=>d.date===day);return <button key={day} data-date={day} aria-label={day} aria-pressed={date===day} aria-current={day===iso(new Date())?'date':undefined} className={`${day===iso(new Date())?'today':''} ${notesCount?'has-notes':''}`} onClick={()=>setDate(day)}><span className="date-number">{i+1}</span><small title={decoration?.label}>{decoration?.label??(notesCount?String(notesCount):'')}</small></button>;})}</div></>;
-  const renderNotes=(list:Summary[])=><nav aria-label="Notes">{list.map(n=><NoteRow key={n.id} id={n.id} title={n.title} date={n.date} current={mobileActive?.note.header.id===n.id} expanded={expandedNote===n.id} onExpand={setExpandedNote} onOpen={()=>void open(n.id)} onTrash={()=>void recycle(n.id)}/>)}</nav>;
+  const desktopToolbar=useMemo(()=>(
+      <div className="format-toolbar" role="toolbar" aria-label="Formatting">{toolbarCommands.map(c=><button key={c.id} aria-label={c.title} title={c.title} data-command={c.id} onPointerDown={e=>e.preventDefault()} onClick={()=>void c.run()}><CommandLabel id={commandName(c.id)} title={c.title}/></button>)}</div>
+  ),[toolbarCommands]);
+  const calendarGrid=useMemo(()=>{
+    const decorations=new Map<string,{label:string}>();
+  for (const d of host.decorations.values()) if (!decorations.has(d.date)) decorations.set(d.date,d);
+    return <><div className="weekdays" aria-hidden="true">{['M','T','W','T','F','S','S'].map((s,i)=><span key={i}>{s}</span>)}</div><div className="calendar" ref={calendar} onKeyDown={calendarKey}>{Array.from({length:offset},(_,i)=><span key={'blank'+i}/>)}{Array.from({length:count},(_,i)=>{const day=iso(new Date(month.getFullYear(),month.getMonth(),i+1));const notesCount=days.get(day)?.length??0;const decoration=decorations.get(day);return <button key={day} data-date={day} aria-label={day} aria-pressed={date===day} aria-current={day===iso(new Date())?'date':undefined} className={`${day===iso(new Date())?'today':''} ${notesCount?'has-notes':''}`} onClick={()=>setDate(day)}><span className="date-number">{i+1}</span><small title={decoration?.label}>{decoration?.label??(notesCount?String(notesCount):'')}</small></button>;})}</div></>;
+  },[month,offset,count,date,days,pluginVersion,host]);
+  const openNote=useNoteAction(open),trashNote=useNoteAction(recycle),beside=useNoteAction(openBeside);
+  const renderNotes=(list:Summary[])=><SidebarNotes notes={list} current={mobileActive?.note.header.id}
+    expanded={expandedNote} expand={setExpandedNote} open={openNote} trash={trashNote}/>;
   const tabsBar=<div className="tabs" role="tablist" aria-label="Open notes" onKeyDown={tabKey}>{tabs.map(n=><div className="tab" data-selected={session?.note.header.id===n.id} key={n.id}><button role="tab" aria-selected={session?.note.header.id===n.id} tabIndex={session?.note.header.id===n.id?0:-1} title={n.id} onClick={()=>void open(n.id)}><time dateTime={n.date}>{n.date.slice(8)}<span>{new Date(n.date+'T12:00:00').toLocaleDateString(undefined,{month:'short'})}</span></time><span className="tab-title">{tabLabel(n)}</span></button><button className="close-tab" aria-label={'Close '+n.title} onClick={()=>void(async()=>{try{await flush();setTabs(before=>before.filter(t=>t.id!==n.id));if(session?.note.header.id===n.id){sessionRef.current?.dispose();sessionRef.current=null;setSession(null);}}catch(e){error(e);}})()}>×</button></div>)}</div>;
   const welcome=<section className="welcome"><div className="welcome-date"><span>{selectedDate.toLocaleDateString(undefined,{day:'2-digit'})}</span><div>{selectedDate.toLocaleDateString(undefined,{month:'long',year:'numeric'})}<small>{selectedDate.toLocaleDateString(undefined,{weekday:'long'})}</small></div></div><h1>A place for today’s thoughts</h1><p>Choose a day, then create a note. Your Markdown stays on this device.</p><button disabled={!workspaceRestored} onClick={()=>void create()}>Create a note</button>{import.meta.env.DEV?<label>Import Markdown<input disabled={!workspaceRestored} type="file" accept=".md,.markdown,text/markdown" onChange={event=>{const file=event.target.files?.[0];if(file)void file.text().then(importMarkdown).catch(error);}}/></label>:<button disabled={!workspaceRestored} onClick={()=>void rpc.call<{filename:string;text:string}|null>('files.pickMarkdown',{},undefined,300_000).then(file=>file?importMarkdown(file.text):undefined).catch(error)}>Import Markdown</button>}</section>;
   const closeSecondary=()=>void(async()=>{try{await secondary?.flush();secondary?.dispose();secondaryRef.current=null;setSecondary(null);}catch(e){error(e);}})();
-  const openBesideOptions=(sess:DocumentSession)=>notes.filter(n=>n.id!==sess.note.header.id).map(n=><option key={n.id} value={n.id}>{n.title}</option>);
+
   return <div className="shell" data-mobile={isMobile||undefined} data-writing={!!mobileActive} data-calendar-open={isMobile?undefined:calendarOpen}><a className="skip-link" href="#writing-workspace">Skip to writing workspace</a>
   {isMobile?<>
     <header className="mobile-top">
@@ -255,7 +357,7 @@ function App() {
         {mobileActive?<input className="mobile-title-input" aria-label="Note title" value={mobileActive.title} onChange={e=>mobileActive.rename(e.target.value)}/>:<span className="mobile-title-placeholder push">Write</span>}
         {mobileActive&&<span className="mobile-save-state" data-state={mobileActive.state} role="status">{mobileActive.state==='Saved'?'':mobileActive.state}</span>}
         {mobileActive&&mobilePane==='primary'&&<button className="icon-button" aria-label="Save" title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>}
-        {mobileActive&&mobilePane==='primary'&&<NoteActions><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><label>Open beside<select aria-label="Open beside in menu" value="" onChange={e=>{if(e.target.value){e.currentTarget.closest('details')?.removeAttribute('open');void openBeside(e.target.value);}}}><option value="">Choose a note…</option>{session&&openBesideOptions(session)}</select></label><button onClick={()=>void recycle(session!.note.header.id)}>Move to trash</button></NoteActions>}
+        {mobileActive&&mobilePane==='primary'&&<NoteActions><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><label>Open beside<BesideOptions notes={notes} active={session?.note.header.id} label="Open beside in menu" placeholder="Choose a note…" open={beside}/></label><button onClick={()=>void recycle(session!.note.header.id)}>Move to trash</button></NoteActions>}
         {mobileActive&&mobilePane==='secondary'&&<button className="icon-button" aria-label="Close second pane" title="Close second pane" onClick={closeSecondary}>×</button>}
       </>}
     </header>
@@ -264,7 +366,7 @@ function App() {
         <div className="month"><h2>{month.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</h2><div><button className="icon-button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}>‹</button><button className="icon-button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}>›</button></div></div>
         {calendarGrid}
         {!import.meta.env.DEV&&<button className="native-date-button" onClick={()=>window.HybridWebView?.SendRawMessage('{"type":"show-native-calendar"}')}>Open date picker</button>}
-        <div className="day-bar"><span><time dateTime={date}>{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric'})}</time><small>{notes.filter(n=>n.date===date).length} note{notes.filter(n=>n.date===date).length===1?'':'s'}</small></span><button className="text-button" onClick={()=>setMobileView('day')}>Notes</button><button className="new-note" title="New note" aria-label="New note" disabled={!workspaceRestored} onClick={()=>void create()}><Icon name="plus"/></button></div>
+        <div className="day-bar"><span><time dateTime={date}>{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric'})}</time><small>{(todayNotes?.length??0)} note{(todayNotes?.length??0)===1?'':'s'}</small></span><button className="text-button" onClick={()=>setMobileView('day')}>Notes</button><button className="new-note" title="New note" aria-label="New note" disabled={!workspaceRestored} onClick={()=>void create()}><Icon name="plus"/></button></div>
       </div>}
       {mobileView==='day'&&<div className="mobile-page notes-page">
         {renderNotes(visibleNotes)}
@@ -304,14 +406,14 @@ function App() {
       <button aria-current={mobileView==='more'?'page':undefined} onClick={()=>setMobileView('more')}><Icon name="more"/><span>More</span></button>
     </nav>
   </>:<>
-    <header className="app-header">{session&&<button className="mobile-only text-button" onClick={()=>setCalendarOpen(false)}>Back to writing</button>}<div className="brand"><Icon name="brand"/><strong>GitPad<span>+</span></strong><span className="alpha">Journal · Early Alpha</span></div><button className="calendar-toggle" aria-label="Calendar" aria-expanded={calendarOpen} onClick={()=>setCalendarOpen(value=>!value)}><Icon name="calendar"/><span>Calendar</span></button><select aria-label="Open beside" value="" onChange={e=>{if(e.target.value)void openBeside(e.target.value);}}><option value="">Open beside…</option>{session?openBesideOptions(session):notes.map(n=><option key={n.id} value={n.id}>{n.title}</option>)}</select><button className="icon-button recovery-button" aria-label="Check recovery" title="Check recovery" onClick={()=>void rpc.call<typeof issues>('recovery.list').then(setIssues).catch(error)}><Icon name="recovery"/></button><button className="icon-button" aria-label="Settings" title="Settings" onClick={()=>setShowSettings(true)}><Icon name="settings"/></button></header>
+    <header className="app-header">{session&&<button className="mobile-only text-button" onClick={()=>setCalendarOpen(false)}>Back to writing</button>}<div className="brand"><Icon name="brand"/><strong>GitPad<span>+</span></strong><span className="alpha">Journal · Early Alpha</span></div><button className="calendar-toggle" aria-label="Calendar" aria-expanded={calendarOpen} onClick={()=>setCalendarOpen(value=>!value)}><Icon name="calendar"/><span>Calendar</span></button><BesideOptions notes={notes} active={session?.note.header.id} label="Open beside" placeholder="Open beside…" open={beside}/><button className="icon-button recovery-button" aria-label="Check recovery" title="Check recovery" onClick={()=>void rpc.call<typeof issues>('recovery.list').then(setIssues).catch(error)}><Icon name="recovery"/></button><button className="icon-button" aria-label="Settings" title="Settings" onClick={()=>setShowSettings(true)}><Icon name="settings"/></button></header>
     <div className="workspace" data-calendar-open={calendarOpen} inert={recovery||recyclingNote?true:undefined}><aside aria-label="Calendar navigation"><div className="navigation-caption"><span>Journal</span><button className="text-button" onClick={today}>Today</button></div><div className="month"><h2>{month.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</h2><div><button className="icon-button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}>‹</button><button className="icon-button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}>›</button></div></div>
       {calendarGrid}
       {!import.meta.env.DEV&&<button className="native-date-button" onClick={()=>window.HybridWebView?.SendRawMessage('{"type":"show-native-calendar"}')}>Open date picker</button>}
       <div className="day-heading"><div><span className="section-caption">{search?'Search results':'Notes for'}</span><h3><time dateTime={date}>{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric',weekday:'short'})}</time></h3></div><button className="new-note" title="New note" aria-label="New note" disabled={!workspaceRestored} onClick={()=>void create()}><Icon name="plus"/></button></div><label className="search"><Icon name="search"/><input type="search" aria-label="Search notes" placeholder="Search your notes" value={search} onChange={e=>setSearch(e.target.value)}/></label>{renderNotes(visibleNotes)}{visibleNotes.length===0&&<p className="empty-notes">{search?'No notes match this search.':'No notes for this day yet.'}</p>}
     </aside><main onFocusCapture={event=>{const target=event.target as HTMLElement;if(target.closest('.editor-pane'))activePane.current=target.closest('.secondary-pane')?'secondary':'primary';}} id="writing-workspace" aria-label="Writing workspace" tabIndex={secondary?0:-1}>{tabsBar}
-      {session?<section className="primary-pane" aria-label="First document pane"><div className="note-heading"><div className="page-title"><time dateTime={session.note.header.date}>{new Date(session.note.header.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</time><input aria-label="Note title" value={session.title} onChange={e=>session.rename(e.target.value)}/></div><div className="page-actions"><button className="icon-button" aria-label="Save" title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>{canSaveMarkdown&&<button disabled={exporting} onClick={()=>void saveMarkdownAs()}>Save As</button>}<button className="mobile-optional icon-button" aria-label="Image" title="Insert image" onClick={()=>editor.current?.command('image')}><Icon name="image"/></button><NoteActions><label>Open beside<select aria-label="Open beside in menu" value="" onChange={e=>{if(e.target.value){e.currentTarget.closest('details')?.removeAttribute('open');void openBeside(e.target.value);}}}><option value="">Choose a note…</option>{openBesideOptions(session)}</select></label><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><button onClick={()=>editor.current?.command('peek')}>Source peek</button><button onClick={()=>editor.current?.command('pasteImage')}>Paste image</button><button onClick={()=>void recycle(session.note.header.id)}>Move to trash</button></NoteActions></div></div>
-      <div className="format-toolbar" role="toolbar" aria-label="Formatting">{toolbarCommands.map(c=><button key={c.id} aria-label={c.title} title={c.title} data-command={c.id} onPointerDown={e=>e.preventDefault()} onClick={()=>void c.run()}><CommandLabel id={commandName(c.id)} title={c.title}/></button>)}</div>
+      {session?<section className="primary-pane" aria-label="First document pane"><div className="note-heading"><div className="page-title"><time dateTime={session.note.header.date}>{new Date(session.note.header.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</time><input aria-label="Note title" value={session.title} onChange={e=>session.rename(e.target.value)}/></div><div className="page-actions"><button className="icon-button" aria-label="Save" title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>{canSaveMarkdown&&<button disabled={exporting} onClick={()=>void saveMarkdownAs()}>Save As</button>}<button className="mobile-optional icon-button" aria-label="Image" title="Insert image" onClick={()=>editor.current?.command('image')}><Icon name="image"/></button><NoteActions><label>Open beside<BesideOptions notes={notes} active={session?.note.header.id} label="Open beside in menu" placeholder="Choose a note…" open={beside}/></label><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><button onClick={()=>editor.current?.command('peek')}>Source peek</button><button onClick={()=>editor.current?.command('pasteImage')}>Paste image</button><button onClick={()=>void recycle(session.note.header.id)}>Move to trash</button></NoteActions></div></div>
+      {desktopToolbar}
       <Suspense fallback={<div className="editor-loading" role="status">Loading editor…</div>}><Editor key={session.instanceId+':'+editorKey} session={session} settings={settings} handle={value=>{editor.current=value;if(value&&pendingNavigation.current){setMessage(value.navigate(pendingNavigation.current));pendingNavigation.current=null;}}} upload={upload} imageUrl={imageUrl} pasteImage={()=>rpc.call<string>('media.importClipboard')} pickImage={pickImage}/></Suspense></section>:<section className="primary-pane" aria-label="First document pane">{welcome}</section>}
       {secondary&&<section className="secondary-pane" aria-label="Second document pane"><div className="note-heading"><input aria-label="Second note title" value={secondary.title} onChange={e=>secondary.rename(e.target.value)}/><span role="status">Local: {secondary.state}</span><button className="secondary-bold" onClick={()=>secondaryEditor.current?.command('bold')}>Bold in second pane</button><button className="secondary-save" aria-label="Save second pane" onClick={()=>void secondary.flush().catch(error)}><Icon name="save"/><span>Save second pane</span></button><button className="secondary-close" aria-label="Close second pane" onClick={closeSecondary}><span>Close second pane</span><b aria-hidden="true">×</b></button></div><Suspense fallback={<div className="editor-loading" role="status">Loading editor…</div>}><Editor key={secondary.instanceId+':'+editorKey} session={secondary} settings={settings} handle={value=>{secondaryEditor.current=value;}} upload={upload} imageUrl={imageUrl} pasteImage={()=>rpc.call<string>('media.importClipboard')} pickImage={pickImage}/></Suspense></section>}
     </main></div>
@@ -322,7 +424,7 @@ function App() {
     {message&&<div className="message" role="alert">{message}<button aria-label="Dismiss message" onClick={()=>setMessage('')}>×</button></div>}
     {repairSelection&&<section aria-label="Selection link repair"><p>Original quote: {session?.selections.find(a=>a.id===repairSelection)?.exact}. If the location needs repair, select the intended text in one paragraph and explicitly rebind this link.</p><button onMouseDown={e=>e.preventDefault()} onClick={()=>void(async()=>{try{if(!editor.current?.repairSelection(repairSelection))throw new Error('Select replacement text in one paragraph first');await flush();setRepairSelection(null);setMessage('Selection link repaired.');}catch(e){error(e);}})()}>Rebind link to selected text</button><button onClick={()=>setRepairSelection(null)}>Close repair</button></section>}
     {!isMobile&&issues.length>0&&<section aria-label="Recovery issues"><h2>Recovery</h2>{issues.map((issue,index)=><p key={index}>{issue.code} {issue.documentId}{issue.documentId&&<button onClick={()=>void rpc.call<Recovery>('recovery.inspect',{id:issue.documentId}).then(value=>{setRecovery(value);setRecoveryText(value.versions[0].markdown);}).catch(error)}>Compare retained versions</button>}</p>)}</section>}
-    {recovery&&<Modal label="Reconcile external changes" onClose={()=>setRecovery(null)}><h2>Reconcile external changes</h2><p>All current and transaction versions are archived locally before applying. Existing block/selection links will require explicit repair. Keep the frontmatter document ID.</p>{recovery.versions.map(version=><details key={version.name}><summary>{version.name}</summary><pre>{version.markdown}</pre><pre>{version.sidecar}</pre><button onClick={()=>setRecoveryText(version.markdown)}>Use this Markdown as starting point</button></details>)}<details><summary>Open editor buffer (also archived)</summary><pre>{[sessionRef.current,secondaryRef.current].find(item=>item?.note.header.id===recovery.id)?.body??"No open buffer for this note"}</pre></details><label>Merged Markdown<textarea aria-label="Merged Markdown" value={recoveryText} onChange={e=>setRecoveryText(e.target.value)}/></label><button onClick={()=>void(async()=>{try{const buffered=[sessionRef.current,secondaryRef.current].find(item=>item?.note.header.id===recovery.id);await rpc.call('recovery.reconcile',{id:recovery.id,expectedFingerprint:recovery.fingerprint,markdown:recoveryText,buffer:buffered?{body:buffered.body,title:buffered.title,blocks:buffered.blocks,selections:buffered.selections}:null});if(sessionRef.current?.note.header.id===recovery.id){sessionRef.current.dispose();sessionRef.current=null;setSession(null);}if(secondaryRef.current?.note.header.id===recovery.id){secondaryRef.current.dispose();secondaryRef.current=null;setSecondary(null);}setRecovery(null);setIssues(await rpc.call('recovery.list'));await refresh();await open(recovery.id);}catch(e){error(e);}})()}>Archive versions and apply</button><button onClick={()=>setRecovery(null)}>Cancel recovery</button></Modal>}
+    {recovery&&<Modal label="Reconcile external changes" onClose={()=>setRecovery(null)}><h2>Reconcile external changes</h2><p>All current and transaction versions are archived locally before applying. Existing block/selection links will require explicit repair. Keep the frontmatter document ID.</p>{recovery.versions.map(version=><details key={version.name}><summary>{version.name}</summary><pre>{version.markdown}</pre><pre>{version.sidecar}</pre><button onClick={()=>setRecoveryText(version.markdown)}>Use this Markdown as starting point</button></details>)}<details><summary>Open editor buffer (also archived)</summary><pre>{[sessionRef.current,secondaryRef.current].find(item=>item?.note.header.id===recovery.id)?.body??"No open buffer for this note"}</pre></details><label>Merged Markdown<textarea aria-label="Merged Markdown" value={recoveryText} onChange={e=>setRecoveryText(e.target.value)}/></label><button onClick={()=>void(async()=>{try{const buffered=[sessionRef.current,secondaryRef.current].find(item=>item?.note.header.id===recovery.id);await rpc.call('recovery.reconcile',{id:recovery.id,expectedFingerprint:recovery.fingerprint,markdown:recoveryText,buffer:buffered?{body:buffered.body,title:buffered.title,blocks:buffered.blocks,selections:buffered.selections}:null});if(sessionRef.current?.note.header.id===recovery.id){sessionRef.current.dispose();sessionRef.current=null;setSession(null);}if(secondaryRef.current?.note.header.id===recovery.id){secondaryRef.current.dispose();secondaryRef.current=null;setSecondary(null);}setRecovery(null);setIssues(await rpc.call('recovery.list'));await refresh();publishChange(['index']);await open(recovery.id);}catch(e){error(e);}})()}>Archive versions and apply</button><button onClick={()=>setRecovery(null)}>Cancel recovery</button></Modal>}
     {showSettings&&<Modal label="Settings" onClose={closeSettings}><h2>Settings</h2><p className="dialog-intro">Appearance, editing and extensions for this device.</p><h3>Appearance &amp; editing</h3><label>Theme<select aria-label="Theme" disabled={pendingPlugins.length>0} value={settings.theme} onChange={e=>setSettings({...settings,theme:e.target.value as Settings['theme']})}><option value="system">Use system setting</option><option value="light">Light</option><option value="dark">Dark</option></select></label><label><input type="checkbox" disabled={pendingPlugins.length>0} checked={settings.markdownPeek} onChange={e=>setSettings({...settings,markdownPeek:e.target.checked})}/>Markdown Peek</label><label><input type="checkbox" disabled={pendingPlugins.length>0} checked={settings.nativeWordSelection} onChange={e=>setSettings({...settings,nativeWordSelection:e.target.checked})}/>Native word selection</label><h3>Bundled plugins</h3><label><input type="checkbox" disabled={pendingPlugins.length>0} checked={enabled.toolbar} onChange={()=>void toggleBundle(toolbar)}/>Official toolbar</label><label><input type="checkbox" disabled={pendingPlugins.length>0} checked={enabled.stats} onChange={()=>void toggleBundle(stats)}/>Calendar statistics</label>{packagedPlugins.filter(plugin=>![toolbar.manifest.id,stats.manifest.id].includes(plugin.manifest.id)).map(plugin=><label key={plugin.manifest.id}><input type="checkbox" disabled={pendingPlugins.length>0} checked={!(settings.disabledPlugins??[]).includes(plugin.manifest.id)} onChange={()=>void toggleBundle(plugin)}/>{plugin.manifest.name}</label>)}{pendingPlugins.length>0&&<p role="status">Updating plugin…</p>}<button disabled={pendingPlugins.length>0} onClick={()=>void(async()=>{try{await flush();await rpc.call('settings.update',settings);setEditorKey(n=>n+1);setShowSettings(false);}catch(e){error(e);}})()}>Save settings</button><h3>Data &amp; Storage</h3><button onClick={()=>void rpc.call<Summary[]>('documents.trash').then(setTrash).catch(error)}>Trash</button><p>Only this app’s managed vault is eligible. External vaults are not supported.</p><button disabled={pendingPlugins.length>0} onClick={()=>{if(sessionRef.current?.dirty||secondaryRef.current?.dirty){error('Save all panes before clearing local data');return;}void rpc.call<Preview>('app.previewClear').then(setPreview).catch(error);}}>Clear Local GitPad+ Data</button><button disabled={pendingPlugins.length>0} onClick={closeSettings}>Close settings</button></Modal>}
     {preview&&<Modal label="Confirm clear local data" alert onClose={()=>setPreview(null)}><h2>Permanently clear this device?</h2><p>{preview.notes} notes; {preview.attachments} attachments ({preview.attachmentBytes} bytes); index {preview.indexBytes} bytes. Unsaved edits are blocked. Local trash is also removed.</p><p>This cannot be undone. No remote repositories or external directories are deleted.</p><button onClick={()=>void(async()=>{try{await host.dispose();await rpc.call('app.clearLocalData',{confirmation:preview.confirmation});sessionRef.current?.dispose();sessionRef.current=null;setSession(null);secondaryRef.current?.dispose();secondaryRef.current=null;setSecondary(null);setTabs([]);setPreview(null);setShowSettings(false);window.location.reload();}catch(e){error(e);}})()}>Confirm permanent deletion</button><button onClick={()=>setPreview(null)}>Cancel</button></Modal>}
   </div>;

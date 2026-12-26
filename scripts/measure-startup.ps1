@@ -75,7 +75,15 @@ function Invoke-Sample([int]$run,[string]$trace) {
     while($watch.Elapsed.TotalSeconds -lt 180){
         if($process.HasExited){break}
         if(Test-Path -LiteralPath $trace){
-            try{$lines=[IO.File]::ReadAllLines($trace)}catch{$lines=@()}
+            # Permit the native trace writer to append while we poll.
+            # An incomplete last line is retried at the next poll.
+            try{
+                $stream=[IO.File]::Open($trace,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite)
+                try{
+                    $reader=[IO.StreamReader]::new($stream)
+                    try{$lines=$reader.ReadToEnd() -split "\r?\n"}finally{$reader.Dispose()}
+                }finally{$stream.Dispose()}
+            }catch{$lines=@()}
             foreach($line in $lines){
                 if(!$line.Trim()){continue}
                 try{$entry=$line|ConvertFrom-Json}catch{continue}
