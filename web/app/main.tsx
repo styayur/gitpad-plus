@@ -99,7 +99,7 @@ function App() {
     pendingQuery.current = query;
     const term = restoring ? '' : currentSearch.current;
     try {
-      const result = await rpc.call<Summary[]>('documents.list',{search:term || null},query.signal,60_000);
+      const result = await rpc.call<Summary[]>(term?'documents.search':'documents.list',{search:term || null},query.signal,60_000);
       if (current !== loadGeneration.current || (!restoring && term !== currentSearch.current)) return;
       setNotes(result);
       const byId = new Map(result.map(note => [note.id,note]));
