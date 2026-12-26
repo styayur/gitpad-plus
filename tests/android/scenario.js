@@ -17,7 +17,11 @@ void(async()=>{
   const savedSecondary=()=>phone()
     ?document.querySelector('.mobile-save-state[role=status]')?.dataset.state==='Saved'&&!!button('Save second pane')
     :document.querySelector('.secondary-pane [role=status]')?.textContent==='Local: Saved';
-  const second=()=>document.querySelector(phone()?'.mobile-editor-slot:not([hidden]) .ProseMirror':'.secondary-pane .ProseMirror');
+  // A visible editor alone can still be the primary while the second note loads.
+  const second=()=>phone()
+    ?button('Second document')?.getAttribute('aria-pressed')==='true'&&button('Save second pane')
+      ?document.querySelector('.mobile-editor-slot:not([hidden]) .ProseMirror'):null
+    :document.querySelector('.secondary-pane .ProseMirror');
   const splitOpen=()=>phone()?!!button('Second document'):!!document.querySelector('.secondary-pane');
   const docked=toolbar=>{
     if(!phone())return Math.abs(toolbar.bottom-innerHeight)<=1;
@@ -116,19 +120,28 @@ void(async()=>{
       touch('Close trash');touch('Close settings');
     }else if(phase==='writing-end'||phase==='writing-end-two-pane'){
       if(splitOpen()){click('Close second pane');await until(()=>!splitOpen(),'single pane before long writing');}
-      const previous=document.querySelector('[role=tab][aria-selected=true]')?.title;
-      await newNote();await until(()=>document.querySelector('[role=tab][aria-selected=true]')?.title!==previous&&document.querySelector('.ProseMirror'),'new long writing fixture');
+      const selected=()=>document.querySelector('[role=tab][aria-selected=true]')?.title;
+      // Opening the phone calendar temporarily unmounts the entire tab list.
+      // A missing selection must never satisfy the change-of-document condition.
+      const createWriter=async label=>{
+        const previous=selected();
+        await newNote();
+        return until(()=>{
+          const id=selected();
+          return id&&id!==previous&&document.querySelector('.ProseMirror')?.checkVisibility()?id:null;
+        },label);
+      };
       const split=phase==='writing-end-two-pane';
+      let targetId=await createWriter('new long writing fixture');
       if(split){
-        const primaryId=document.querySelector('[role=tab][aria-selected=true]').title;
-        await newNote();await until(()=>document.querySelector('[role=tab][aria-selected=true]')?.title!==primaryId,'new secondary fixture');
-        const secondaryId=document.querySelector('[role=tab][aria-selected=true]').title;
+        const primaryId=targetId;
+        targetId=await createWriter('new secondary fixture');
         [...document.querySelectorAll('[role=tab]')].find(node=>node.title===primaryId).click();
         await until(()=>document.querySelector('[role=tab][aria-selected=true]')?.title===primaryId&&document.querySelector('.ProseMirror'),'primary long fixture restored');
         let select=document.querySelector('select[aria-label="Open beside"]');
         if(!select?.checkVisibility()){document.querySelector('.note-actions summary').click();select=await until(()=>document.querySelector('select[aria-label="Open beside in menu"]'),'split command');}
-        select.value=secondaryId;select.dispatchEvent(new Event('change',{bubbles:true}));
-        await until(()=>second(),'long secondary editor');
+        select.value=targetId;select.dispatchEvent(new Event('change',{bubbles:true}));
+        await until(()=>document.querySelectorAll('.ProseMirror').length===2&&second(),'long secondary editor');
       }
       const editor=split?second():document.querySelector('.milkdown .ProseMirror');
       const paragraph=editor.querySelector('p');paragraph.scrollIntoView({block:'center'});await wait(400);
@@ -146,6 +159,9 @@ void(async()=>{
       check('Long writing retains real IME and one docked toolbar',NativeAcceptance.keyboardVisible()&&docked(toolbar)&&document.querySelectorAll('.format-toolbar').length===1);
       click(split?'Save second pane':'Save');
       await until(()=>split?savedSecondary():savedPrimary(),'long native writing saved');
+      const persisted=await rpc('documents.load',{id:targetId});
+      check('Native long paste persisted to the intended document',persisted.body.includes('Line 0 中文')&&
+        persisted.body.includes('Line 199 中文')&&persisted.body.includes('END-IME-中文'));
       NativeAcceptance.hideKeyboard();
       if(split){click('Close second pane');await until(async()=>!(await rpc('workspace.get')).secondaryId,'long-writing split closure persisted');}
     }else if(phase==='ui-design'){
