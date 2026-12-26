@@ -90,23 +90,18 @@ public sealed partial class VaultStore
             return new(header, "", sidecar);
         }
     }
-    public Note Load(Guid id, bool verifyHead = true) => ReadPair(id, verifyHead).Note;
+    public Note Load(Guid id, bool verifyHead = true) => ReadPair(id, verifyHead, remember: verifyHead).Note;
 
-    private (Note Note, string Yaml, string SidecarHash) ReadPair(Guid id, bool verifyHead = true)
+    private (Note Note, string Yaml, string SidecarHash) ReadPair(Guid id, bool verifyHead = true, bool remember = false)
     {
         lock (gate)
         {
             try
             {
             var raw = File.ReadAllText(Markdown(id), Utf8);
-            var parsed = Frontmatter.Decode(raw);
             var sidecarText = File.ReadAllText(AnchorPath(id), Utf8);
-            var sidecar = JsonSerializer.Deserialize(sidecarText, DataJson.Default.Sidecar) ?? throw new InvalidDataException("Invalid JSON.");
             var markdownHash = Identity.Hash(raw);
             var sidecarHash = Identity.Hash(sidecarText);
-            if (parsed.Header.Id != id || sidecar.DocumentId != id || sidecar.SchemaVersion != 1 || sidecar.Blocks is null || sidecar.Selections is null || sidecar.ContentHash != markdownHash)
-                throw new RecoveryRequiredException("Markdown/sidecar mismatch; retained unchanged for recovery. External edits require explicit reconciliation.");
-            ValidateAnchors(new(id,parsed.Body,parsed.Header.Title,parsed.Header.Tags,sidecar.Revision,sidecar.ContentHash,sidecar.Blocks,sidecar.Selections));
             var headPath=Safe(".gitpad","heads",id+".json");
             if(verifyHead && File.Exists(headPath))
             {
@@ -114,7 +109,16 @@ public sealed partial class VaultStore
                 if(head.MarkdownHash!=markdownHash||head.SidecarHash!=sidecarHash)
                     throw new RecoveryRequiredException("Externally modified pair; explicit reconciliation required.");
             }
-            return (new(parsed.Header, parsed.Body, sidecar), parsed.Yaml, sidecarHash);
+            if (remember && Recall(id, markdownHash, sidecarHash) is { } hit)
+                return (CopyNote(hit.Note), hit.Yaml, sidecarHash);
+            var parsed = Frontmatter.Decode(raw);
+            var sidecar = JsonSerializer.Deserialize(sidecarText, DataJson.Default.Sidecar) ?? throw new InvalidDataException("Invalid JSON.");
+            if (parsed.Header.Id != id || sidecar.DocumentId != id || sidecar.SchemaVersion != 1 || sidecar.Blocks is null || sidecar.Selections is null || sidecar.ContentHash != markdownHash)
+                throw new RecoveryRequiredException("Markdown/sidecar mismatch; retained unchanged for recovery. External edits require explicit reconciliation.");
+            ValidateAnchors(new(id,parsed.Body,parsed.Header.Title,parsed.Header.Tags,sidecar.Revision,sidecar.ContentHash,sidecar.Blocks,sidecar.Selections));
+            var note = new Note(parsed.Header, parsed.Body, sidecar);
+            if (remember) Remember(note, parsed.Yaml, sidecarHash, (long)raw.Length + sidecarText.Length);
+            return (note, parsed.Yaml, sidecarHash);
             }
             catch (Exception ex) when (ex is YamlDotNet.Core.YamlException or JsonException or FormatException or InvalidDataException or ArgumentException)
             { throw new RecoveryRequiredException("Invalid persisted metadata; original files retained for repair."); }
@@ -134,6 +138,7 @@ public sealed partial class VaultStore
             var header = existing.Header with { Title = request.Title, Tags = request.Tags, UpdatedAt = DateTimeOffset.UtcNow };
             var text = Frontmatter.Encode(header, request.Body, yaml);
             var sidecar = new Sidecar(1, request.Id, checked(existing.Sidecar.Revision + 1), Identity.Hash(text), request.Blocks, request.Selections);
+            recent.RemoveAll(entry => entry.Note.Header.Id == request.Id);
             Commit(request.Id, existing.Sidecar.ContentHash, text, sidecar, priorSidecarHash);
             Project(header, request.Body);
             return new(header, request.Body, sidecar);
@@ -316,7 +321,7 @@ public sealed partial class VaultStore
                 if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) { AddIssueOnce(null, "UnknownFilename"); continue; }
                 try
                 {
-                    var note = Load(id);
+                    var note = ReadPair(id).Note;
                     RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
                     Project(connection,transaction,note.Header, note.Body,StampOf(id));
                 }
@@ -370,7 +375,7 @@ public sealed partial class VaultStore
                 }
                 try
                 {
-                    var note = Load(id);
+                    var note = ReadPair(id).Note;
                     RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
                     Project(connection, transaction, note.Header, note.Body, stamp);
                 }
@@ -563,6 +568,7 @@ public sealed partial class VaultStore
         {
             var note = Load(id);
             if (revision != note.Sidecar.Revision) throw new RevisionConflictException("Stale delete rejected.");
+            recent.RemoveAll(entry => entry.Note.Header.Id == id);
             // A durable tombstone makes a crash between moves detectable and repeatable.
             var trash = Safe(".gitpad", "trash", id.ToString());
             Directory.CreateDirectory(trash);
@@ -652,6 +658,7 @@ public sealed partial class VaultStore
             if (!File.Exists(marker) || confirmation != PreviewClear(hasUnsavedChanges).Confirmation) throw new UnauthorizedAccessException("Clear confirmation expired or vault is unmanaged.");
             // Only dedicated managed subdirectories are removed; the root is never recursively deleted.
             BeforeClear?.Invoke();
+            recent.Clear();
             BeginClear();
             foreach (var path in new[] { "Journal", "Assets", ".gitpad/anchors", ".gitpad/transactions", ".gitpad/trash" }) Directory.CreateDirectory(Safe(path));
             RecoveryIssues.Clear();
