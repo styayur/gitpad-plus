@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run against built assets in Chromium. A test-only shim forwards the native
 // envelope to the Release DevHost, never to a user's application or vault.
+import {exerciseWriters} from './exercise-writers.mjs';
 import { distribution, measureInput } from './input-probe.mjs';
 import { chromium } from '@playwright/test';
 import { spawn, execFileSync } from 'node:child_process';
@@ -15,6 +16,8 @@ const [directory, scenario, repetitions = '31', bundle = 'web-dist',
   host = 'apps/GitPadPlus.DevHost/bin/Release/net11.0/GitPadPlus.DevHost.dll',
   generator = 'tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll'] = process.argv.slice(2);
 const count = Number(repetitions);
+const seconds = Number(process.argv[8]??0);
+if(!Number.isInteger(seconds)||seconds<0||seconds>604800||(seconds&&scenario!=='dual'))throw Error('Soak requires dual and 1..604800 seconds');
 if (!directory || existsSync(directory) || !Number.isInteger(count) || count < 1 || count > 10000)
   throw Error('Expected a new directory, scenario and optional positive sample count, bundle, host and generator paths');
 const out = resolve(directory);
@@ -48,7 +51,8 @@ try {
     host:hash(host), core:hash(resolve(host,'../GitPadPlus.Core.dll')), generator:hash(generator), index:hash(join(root,'index.html')),
     timestamp:new Date().toISOString()};
   writeFileSync(join(out,'environment.json'), JSON.stringify(env,null,2));
-  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  const context = await browser.newContext({viewport:{width:1440,height:900}});
+  const page = await context.newPage();
   page.setDefaultTimeout(120000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
@@ -80,12 +84,13 @@ try {
   await page.goto(origin);
   await page.waitForFunction(()=>document.documentElement.dataset.workspaceReady==='true');
   const {startupCalls,written,latency}=await measureInput({page,scenario,count,record,vault,start,errors,stats});
+  const soak = seconds ? await exerciseWriters({page,vault,seconds,record,errors}) : undefined;
   const commits = await page.evaluate(() => window.__foundationCommits);
   if (commits !== undefined) {
     if (!commits.length) throw Error('Empty React profile');
     writeFileSync(join(out,'commits.json'),JSON.stringify(commits,null,2));
   }
-  const summary = {...(commits ? {reactRenderMs:distribution(commits.map(item=>item.actualMs))} : {}),env, startupCalls, totalCalls:stats, written, keydownToFrameTaskMs:distribution(latency)};
+  const summary = {soak,...(commits ? {reactRenderMs:distribution(commits.map(item=>item.actualMs))} : {}),env, startupCalls, totalCalls:stats, written, keydownToFrameTaskMs:distribution(latency)};
   writeFileSync(join(out,'summary.json'),JSON.stringify(summary,null,2));
   console.log(JSON.stringify(summary));
 } catch(error) {

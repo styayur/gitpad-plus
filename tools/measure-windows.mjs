@@ -13,8 +13,8 @@ const [dir, scenario, n, binary, generator] = process.argv.slice(2);
 const count = Number(n);
 if (platform()!=='win32' || !dir || existsSync(dir) || !Number.isInteger(count) || count<1 || count>10000 ||
     !binary || basename(binary)!=='GitPadPlus.App.exe' || !generator ||
-    !['1','100','dual','disabled','250k','1m','mixed','images','anchors'].includes(scenario))
-  throw Error('Expected Windows, new directory, small fixture, positive sample count, app exe and Release generator DLL');
+    !['1','100','10000','dual','disabled','250k','1m','mixed','images','anchors'].includes(scenario))
+  throw Error('Expected Windows, new directory, supported fixture, positive sample count, app exe and Release generator DLL');
 const exe = resolve(binary), out = resolve(dir), seed = join(out,'seed'), vault = join(seed,'Vault');
 const powershell = (...args) => execFileSync('pwsh.exe',['-NoProfile','-NonInteractive',...args],
   {encoding:'utf8',windowsHide:true,timeout:45000}).trim();
@@ -74,8 +74,10 @@ try {
     }
     sample('switched');
   }
+  const catalog=scenario==='10000'?await measureCatalog(page):undefined;
+  if(catalog)sample('catalog');
   if(errors.length) throw Error(JSON.stringify(errors));
-  result={env,webview:browser.version(),written,keydownToFrameTaskMs:distribution(latency),
+  result={env,webview:browser.version(),written,catalog,keydownToFrameTaskMs:distribution(latency),
     ...(switches.length?{switchToEditableMs:distribution(switches)}:{})};
 } catch(error) {
   raw({failed:true,message:String(error)});
@@ -92,3 +94,90 @@ try {
 }
 writeFileSync(join(out,'summary.json'),JSON.stringify(result,null,2));
 console.log(JSON.stringify({scenario,input:result.keydownToFrameTaskMs,switch:result.switchToEditableMs}));
+
+async function measureCatalog(page) {
+  // A restored editor and an up-to-date search index are independent signals.
+  const trace = join(out,'native.jsonl');
+  const deadline = Date.now()+3600000;
+  for (;;) {
+    if (existsSync(trace) && readFileSync(trace,'utf8').includes('"Phase":"index.ready"')) break;
+    if (Date.now()>=deadline || child.exitCode!==null) throw Error('Index did not complete');
+    await sleep(1000);
+  }
+  raw({indexObservedMs:performance.now()-start});
+  const metrics = {};
+  await page.exposeFunction('recordCatalog', row=>{
+    raw(row);
+    (metrics[row.metric] ??= []).push(row.ms);
+  });
+  await page.evaluate(async iterations=>{
+    const call=(method,params)=>new Promise((resolve,reject)=>{
+      const requestId=crypto.randomUUID();
+      const onMessage=event=>{
+        const r=JSON.parse(event.detail.message);
+        if(r.requestId!==requestId)return;
+        clearTimeout(timer);
+        window.removeEventListener('HybridWebViewMessageReceived',onMessage);
+        if(r.error)reject(Error(r.error.message));else resolve(r.result);
+      };
+      const timer=setTimeout(()=>{
+        window.removeEventListener('HybridWebViewMessageReceived',onMessage);
+        reject(Error('Native RPC timeout '+method));
+      },30000);
+      window.addEventListener('HybridWebViewMessageReceived',onMessage);
+      window.HybridWebView.SendRawMessage(JSON.stringify({protocolVersion:1,requestId,method,params}));
+    });
+    const observed=async predicate=>{
+      const end=performance.now()+30000;
+      while(!predicate()){
+        if(performance.now()>end) throw Error('Display did not match the requested result');
+        await new Promise(resolve=>requestAnimationFrame(resolve));
+      }
+      await new Promise(resolve=>requestAnimationFrame(()=>setTimeout(resolve,0)));
+    };
+    const input=document.querySelector('aside input[type=search]');
+    if(!input?.checkVisibility())throw Error('Desktop search must be visible');
+    const heading=()=>document.querySelector('aside .month h2').textContent;
+    const totals=await call('calendar.month',{month:'2026-01'});
+    if(totals.reduce((n,x)=>n+x.count,0)!==868)throw Error('Incomplete January projection');
+    const seed=await call('documents.page',{limit:2,search:'token8'});
+    if(seed.length!==1 || seed[0].title!=='Entry 8')throw Error('Missing fixture');
+    let note=await call('documents.load',{id:seed[0].id});
+    if(note.sidecar.blocks.length||note.sidecar.selections.length)throw Error('Expected unopened synthetic note');
+    for(let iteration=0;iteration<iterations;iteration++){
+      const measure=async(metric,action)=>{
+        const start=performance.now();
+        const result=await action();
+        await window.recordCatalog({iteration,metric,ms:performance.now()-start});
+        return result;
+      };
+      const index=9+iteration%100,search='token'+index,title='Entry '+index;
+      const matches=await measure('pageRpc',()=>call('documents.page',{limit:50,search}));
+      if(matches.length!==1||matches[0].title!==title)throw Error('Query result mismatch');
+      const month=await measure('monthRpc',()=>call('calendar.month',{month:'2026-01'}));
+      if(month.reduce((n,x)=>n+x.count,0)!==868)throw Error('Month mismatch');
+      const headingBefore=heading();
+      await measure('monthToFrameTask',async()=>{
+        const direction=iteration%2?'Previous month':'Next month';
+        const button=document.querySelector('aside button[aria-label="'+direction+'"]');
+        if(!button?.checkVisibility())throw Error('Month control unavailable');
+        button.click();
+        await observed(()=>heading()!==headingBefore);
+      });
+      await measure('searchToFrameTask',async()=>{
+        Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set.call(input,search);
+        input.dispatchEvent(new InputEvent('input',{bubbles:true,data:search,inputType:'insertText'}));
+        await observed(()=>document.querySelector('aside .open-note strong')?.textContent===title);
+      });
+      const body=note.body+'.',id=note.header.id;
+      const saved=await measure('durableSaveRpc',()=>call('documents.save',{
+        id,body,title:note.header.title,tags:note.header.tags,expectedRevision:note.sidecar.revision,
+        expectedHash:note.sidecar.contentHash,blocks:note.sidecar.blocks,selections:note.sidecar.selections
+      }));
+      if(saved.sidecar.revision!==note.sidecar.revision+1)throw Error('Unacknowledged save');
+      note=await call('documents.load',{id});
+      if(note.body!==body||note.sidecar.contentHash!==saved.sidecar.contentHash)throw Error('Readback mismatch');
+    }
+  },count);
+  return Object.fromEntries(Object.entries(metrics).map(([k,v])=>[k,distribution(v)]));
+}

@@ -118,3 +118,22 @@ command and either DELETE or WAL. An open coordinator connection remains for
 every mode. totalMs ends at commit, excluding close and final checkpoint.
 Each run checks the row count and database integrity. These results cannot
 qualify a journal change in the application.
+
+Use 10000 with measure-windows.mjs for a new monitored-vault import run.
+It waits for the completed native index trace, counts 868 January notes
+and checks a separate unopened synthetic document. pageRpc and monthRpc
+measure request through reply. searchToFrameTask includes input handling,
+debounce, result replacement and a following frame task. monthToFrameTask
+uses the new month heading. durableSaveRpc requires the next revision and
+a separate readback of the body and hash. The scenario needs a desktop
+window with the calendar visible. Do not compare its import or first-profile
+startup to a warm indexed run.
+
+To run the dual-writer renderer soak, append a duration in seconds after
+the explicit generator path. For example, use a new directory with
+`node tools/measure-editor.mjs artifacts/soak dual 7 web-dist apps/GitPadPlus.DevHost/bin/Release/net11.0/GitPadPlus.DevHost.dll tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll 86400`.
+The probe keeps both writers mounted and checks counts in both Markdown
+files after each insertion. It records browser heap and DOM counters. A
+switch request is counted separately from an observed hidden tab. Even
+an entire browser run with observed visibility changes cannot establish
+native background, OS reclaim or physical input acceptance.
