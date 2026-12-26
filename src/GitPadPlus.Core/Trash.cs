@@ -43,8 +43,7 @@ public sealed partial class VaultStore
                             var retained = Read<RestoreMarker>(Safe(Path.GetRelativePath(root, entry), "restoring.json"));
                             if (retained.Id != id || retained.MarkdownHash != markdownHash
                                 || retained.SidecarHash != sidecarHash) continue;
-                            RefreshIndex();
-                            return Load(id);
+                            return Reproject(id);
                         }
                     }
                     throw new RevisionConflictException("An active document already occupies this identity.");
@@ -61,8 +60,7 @@ public sealed partial class VaultStore
             }
             FinishRestore(folder);
             checkpoint?.Invoke("RestoreCommitted");
-            RefreshIndex();
-            return Load(id);
+            return Reproject(id);
         }
     }
 

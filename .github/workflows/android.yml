@@ -168,10 +168,73 @@ jobs:
             artifacts/android/source-commit.txt
           if-no-files-found: error
 
+  sign-instrumentation:
+    needs: android-source
+    environment: android-alpha-signing
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version-file: .node-version
+      - uses: actions/setup-dotnet@67a3573c9a986a3f9c594539f4ab511d57bb3ce9 # v4.3.1
+        with:
+          global-json-file: global.json
+      - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407 # v3.2.2
+        with:
+          packages: platform-tools
+          log-accepted-android-sdk-licenses: false
+      - name: Build the test harness and disposable fixtures without credentials
+        run: |
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          yes | sdkmanager --licenses > /dev/null || test "${PIPESTATUS[1]}" = 0
+          sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+          mkdir -p artifacts/android
+          dotnet run --project tools/GitPadPlus.Benchmarks -c Release -- artifacts/android/fixture-generation.json --index-fixture --keep-fixture
+          node scripts/android-instrumentation.mjs --unsigned
+      - name: Confirm exact main before signing the test harness
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$GITHUB_SHA" = "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+      - name: Sign only the locally built instrumentation APK
+        env:
+          KEYSTORE: ${{ secrets.GITPAD_ANDROID_KEYSTORE }}
+          GITPAD_ANDROID_PASSWORD: ${{ secrets.GITPAD_ANDROID_PASSWORD }}
+        run: |
+          [[ -n "$KEYSTORE" && -n "$GITPAD_ANDROID_PASSWORD" ]]
+          umask 077
+          key="$(mktemp "$RUNNER_TEMP/gitpad-instrumentation.XXXXXX")"
+          trap 'rm -f "$key"' EXIT
+          printf '%s' "$KEYSTORE" | base64 --decode > "$key"
+          unset KEYSTORE
+          cd artifacts/android/instrumentation
+          "$JAVA_HOME_21_X64/bin/java" -jar "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" sign \
+            --ks "$key" --ks-key-alias gitpadplus-release --ks-pass env:GITPAD_ANDROID_PASSWORD \
+            --key-pass env:GITPAD_ANDROID_PASSWORD --out GitPadPlus-Acceptance-Tests.apk aligned.apk
+          printf '%s\n' "$GITHUB_SHA" > test-source.txt
+          sha256sum GitPadPlus-Acceptance-Tests.apk > test-sha256.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: signed-instrumentation
+          path: |
+            artifacts/android/instrumentation/GitPadPlus-Acceptance-Tests.apk
+            artifacts/android/instrumentation/test-source.txt
+            artifacts/android/instrumentation/test-sha256.txt
+          if-no-files-found: error
+          retention-days: 1
+
   android-build:
-    needs: [android-source, sign-regression-apk]
+    needs: [android-source, sign-regression-apk, sign-instrumentation]
     if: >-
-      always() && needs.android-source.result == 'success' &&
+      always() && needs.android-source.result == 'success' && needs.sign-instrumentation.result == 'success' &&
       (needs.sign-regression-apk.result == 'success' || inputs.candidate_run_id != '')
     runs-on: ubuntu-latest
     timeout-minutes: 45
@@ -242,8 +305,18 @@ jobs:
           "$ANDROID_HOME/build-tools/37.0.0/aapt2" dump xmltree artifacts/android/GitPadPlus-Android-Release.apk --file AndroidManifest.xml > artifacts/android/manifest.log
           node scripts/verify-android-package.mjs
           sha256sum artifacts/android/GitPadPlus-Android-Release.apk > artifacts/android/SHA256SUMS.txt
-          dotnet run --project tools/GitPadPlus.Benchmarks -c Release -- artifacts/android/fixture-generation.json --index-fixture --keep-fixture
-          node scripts/android-instrumentation.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: signed-instrumentation
+          path: artifacts/android/instrumentation
+      - name: Independently verify same-run instrumentation without signing credentials
+        run: |
+          cd artifacts/android/instrumentation
+          test "$(cat test-source.txt)" = "$GITHUB_SHA"
+          sha256sum --strict --check test-sha256.txt
+          "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs GitPadPlus-Acceptance-Tests.apk > signature.log
+          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signature.log)" = 1
+          grep -Fx "Signer #1 certificate SHA-256 digest: $GITPAD_ANDROID_CERTIFICATE_SHA256" signature.log
       - name: Fetch the immutable prior alpha for signed upgrade acceptance
         run: |
           curl --fail --location --retry 2 --max-time 180 'https://github.com/styayur/gitpad-plus/releases/download/v0.1.0-alpha.2/GitPadPlus-Android-Release.apk' -o artifacts/android/alpha2-baseline.apk
