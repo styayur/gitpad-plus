@@ -648,6 +648,7 @@ public sealed partial class VaultStore
         {
             if (!File.Exists(marker) || confirmation != PreviewClear(hasUnsavedChanges).Confirmation) throw new UnauthorizedAccessException("Clear confirmation expired or vault is unmanaged.");
             // Only dedicated managed subdirectories are removed; the root is never recursively deleted.
+            BeforeClear?.Invoke();
             BeginClear();
             foreach (var path in new[] { "Journal", "Assets", ".gitpad/anchors", ".gitpad/transactions", ".gitpad/trash" }) Directory.CreateDirectory(Safe(path));
             RecoveryIssues.Clear();

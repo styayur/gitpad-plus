@@ -39,6 +39,28 @@ public sealed class IndexMonitorTests : IDisposable
         Assert.Equal(id,Assert.Single(store.List(search:"Alpha")).Id);
     }
 
+    [Fact] public async Task ConfirmedClearReleasesWatchHandlesAndObservesNewDirectories()
+    {
+        var store = new VaultStore(root);
+        store.Create("2026-01-01", "Old");
+        var ready = new SemaphoreSlim(0);
+        var changed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var monitor = new VaultStore.IndexMonitor(store,(phase,count,total,updated) =>
+        {
+            if (phase == "ready") ready.Release();
+            if (updated) changed.TrySetResult();
+        });
+        Assert.True(await ready.WaitAsync(TimeSpan.FromSeconds(15)));
+        store.Clear(store.PreviewClear(false).Confirmation, false);
+        Assert.False(store.ClearPending);
+        Assert.Empty(store.List());
+        Assert.True(await ready.WaitAsync(TimeSpan.FromSeconds(15)));
+        var note = store.Create("2026-01-02","New");
+        File.Delete(store.Safe("Journal",note.Header.Id+".md"));
+        await changed.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        Assert.Empty(store.List());
+    }
+
     [Fact] public async Task WatcherRemovesAnExternallyDeletedPairWithoutAManualRefresh()
     {
         var store = new VaultStore(root);

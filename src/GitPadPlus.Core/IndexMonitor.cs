@@ -5,6 +5,8 @@ namespace GitPadPlus.Core;
 
 public sealed partial class VaultStore
 {
+    private event Action? BeforeClear;
+
     public RecoveryIssue[] CurrentIssues() { lock (gate) return RecoveryIssues.ToArray(); }
 
     // The managed directories and database are validated before enumeration.
@@ -103,6 +105,7 @@ public sealed partial class VaultStore
             this.store = store;
             this.report = report;
             this.capacity = capacity > 0 ? capacity : throw new ArgumentOutOfRangeException(nameof(capacity));
+            lock (store.gate) store.BeforeClear += DetachForClear;
             worker = Task.Run(Run);
         }
 
@@ -141,10 +144,25 @@ public sealed partial class VaultStore
             watcher.EnableRaisingEvents = true;
         }
 
-        private bool ConnectWatchers()
+        // All directory handles, including those below .gitpad, must be closed
+        // before the confirmed clear moves the managed directory on Windows.
+        // Use the same gate as Clear so no watcher can reopen midway through.
+        private void Disconnect()
         {
             foreach (var watcher in watchers) watcher.Dispose();
             watchers.Clear();
+        }
+
+        private void DetachForClear()
+        {
+            Disconnect();
+            Invalidate();
+        }
+
+        private bool ConnectWatchers()
+        {
+            Disconnect();
+            if (store.ClearPending) throw new RecoveryRequiredException("Pending clear.");
             try
             {
                 Observe(store.Safe("Journal"), "*.md");
@@ -183,7 +201,7 @@ public sealed partial class VaultStore
                         {
                             checking = true;
                             report("checking", 0, 0, false);
-                            watching = ConnectWatchers();
+                            lock (store.gate) watching = ConnectWatchers();
                             ids.UnionWith(store.ScanIds(token));
                         }
                         int done = 0;
@@ -243,7 +261,14 @@ public sealed partial class VaultStore
                 }
             }
             catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-            finally { foreach (var watcher in watchers) watcher.Dispose(); }
+            finally
+            {
+                lock (store.gate)
+                {
+                    store.BeforeClear -= DetachForClear;
+                    Disconnect();
+                }
+            }
         }
 
         public async ValueTask DisposeAsync()
