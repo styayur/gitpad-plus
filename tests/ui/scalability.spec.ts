@@ -55,3 +55,28 @@ test('composition keeps intermediate text out of search and marks earlier result
   await expect(input).toHaveAttribute('aria-busy','false');
   expect(terms).toEqual(['中文']);
 });
+
+test('a pending search cannot open an earlier result when rows move',async({page})=>{
+  let release!:()=>void;
+  const delayed=new Promise<void>(resolve=>{release=resolve;});
+  await page.route('**/rpc',async route=>{
+    const data=route.request().postDataJSON();
+    if(data.method!=='documents.search')return route.continue();
+    if(data.params.search==='Next')await delayed;
+    await route.fulfill({json:{requestId:data.requestId,protocolVersion:1,error:null,
+      result:[{id:'01000000-0000-7000-8000-000000000002',date:'2026-01-02',title:data.params.search,tags:[]}]}});
+  });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const input=page.getByRole('searchbox',{name:'Search notes'});
+  const row=page.locator('nav[aria-label=Notes] .open-note');
+  await input.fill('Earlier');
+  await expect(row).toContainText('Earlier');
+  try {
+    await input.fill('Next');
+    await expect(page.getByText('Updating results…')).toBeVisible();
+    await expect(row).toHaveCount(0);
+  } finally { release(); }
+  await expect(row).toContainText('Next');
+  await expect(input).toHaveAttribute('aria-busy','false');
+});
