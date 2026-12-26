@@ -274,7 +274,18 @@ void(async()=>{
       check('Candidate workspace and Unicode survive native restart',editor.textContent.includes('Signed candidate 中文 👩🏽‍💻'));
       check('Candidate block UUIDs retained',JSON.stringify(note.sidecar.blocks.filter(block=>!block.deleted).map(block=>block.id))===JSON.stringify(saved.blockIds));
       check('Official plugin UUID retained',data.objectIds['calendar-statistics']===saved.pluginId);
-      check('Official plugin activation count advanced',data.values.activations>saved.activations);
+      // Plugin activation follows the first workspace frame. The snapshot
+      // used to identify the restored document may predate that activation.
+      const activated=await until(async()=>{
+        const current=await rpc('plugins.storage.read',{pluginId:'official-calendar-stats'});
+        return current?.values.activations>saved.activations?current:null;
+      },'official plugin activation persisted after workspace restoration');
+      check('Official plugin activation count advanced',activated.values.activations>saved.activations);
+      check('Activation retained plugin and acceptance identities',
+        activated.objectIds['calendar-statistics']===saved.pluginId&&
+        activated.values.nativeAcceptance?.noteId===saved.noteId);
+      checks.push({name:'Plugin activation observations',saved:saved.activations,
+        firstRead:data.values.activations,activated:activated.values.activations});
       NativeAcceptance.hideKeyboard();NativeAcceptance.screenshot('candidate-restored-'+phase);
     }else if(phase==='initial'){
       const toggle=document.querySelector('button.calendar-toggle');
