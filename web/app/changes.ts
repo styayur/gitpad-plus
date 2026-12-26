@@ -29,6 +29,17 @@ export function updateSummary(notes: Summary[], summary: Summary) {
   copy[i] = summary;
   return copy;
 }
+// A URI can address a note created by another client after the catalog loaded.
+// Preserve the catalog's date DESC, id ASC order without a second full read.
+export function includeLinkedSummary(notes: Summary[], summary: Summary) {
+  const old = notes.find(note => note.id === summary.id);
+  if (old?.date === summary.date) return updateSummary(notes,summary);
+  const copy = old ? notes.filter(note => note.id !== summary.id) : notes.slice();
+  const index = copy.findIndex(note => note.date < summary.date ||
+    (note.date === summary.date && note.id > summary.id));
+  copy.splice(index < 0 ? copy.length : index,0,summary);
+  return copy;
+}
 export function indexByDate(notes: Summary[]) {
   const result = new Map<string, Summary[]>();
   for (const note of notes) {

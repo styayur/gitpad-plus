@@ -20,3 +20,13 @@ pnpm build
 The generator refuses an existing directory, links the local compiled SDK, adds a manifest, sample command, test, TS configuration and license. Review built modules before passing them to PluginHost.activate; Core source need not change. Commit a generated project's own lockfile. Publication of npm packages and a plugin marketplace are not part of this delivery.
 
 The generated standalone plugin has additionally been compiled and activated through the actual PluginHost, its registered command executed, and its resources unloaded successfully, without changes to Core source. This demonstrates the reviewed host installation API; it is not a claim that a remote plugin loader exists.
+
+## Calendar count projection
+
+API v1 hosts may expose `queryCalendarCounts(date?)`. It uses the existing
+`calendar.read` permission and the packaged `calendar.query` allow-list entry.
+It returns positive counts grouped by ISO date. A day with no notes is absent.
+Titles and document IDs stay in Core for this projection. A date and a full-text
+search cannot be combined in a count request. The normal `queryCalendar` shape
+is unchanged. The official plugin groups summaries when running on older hosts.
+This is a trusted packaged module interface, with no arbitrary script sandbox.

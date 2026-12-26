@@ -4,6 +4,7 @@ import { v7 } from 'uuid';
 export interface PluginData { schemaVersion: number; pluginVersion: string; values: Record<string, unknown>; objectIds: Record<string, string> }
 export interface PluginStorage { load(id: string): Promise<PluginData | null>; save(id: string, data: PluginData): Promise<unknown> }
 export interface PluginPort {
+  queryCalendarCounts?(date: string | undefined, pluginId: string): Promise<{date: string; count: number}[]>;
   queryCalendar(date: string | undefined, pluginId: string): Promise<{id: string; date: string; title: string}[]>;
   readDocument(id: string, pluginId: string): Promise<{body: string}>;
   editDocument(id: string, body: string, pluginId: string): Promise<void>;
@@ -58,6 +59,9 @@ export class PluginHost {
       },
       decorateCalendar: (value: CalendarDecoration) => { require('calendar.decorate'); const key = owned(value.date); this.decorations.set(key, value); this.changed(); return keep(() => { this.decorations.delete(key); this.changed(); }); },
       registerView: (id: string, render: (container: HTMLElement) => Disposable) => { require('views'); const key = owned(id); this.views.set(key, container => { require('views'); const result = render(container); return keep(() => result.dispose()); }); return keep(() => this.views.delete(key)); },
+      ...(this.port.queryCalendarCounts ? {
+        queryCalendarCounts: (date?: string) => { require('calendar.read'); return this.port.queryCalendarCounts!(date, manifest.id); }
+      } : {}),
       queryCalendar: (date?: string) => { require('calendar.read'); return this.port.queryCalendar(date, manifest.id); },
       readDocument: (id: string) => { require('documents.read'); return this.port.readDocument(id, manifest.id); },
       editDocument: (id: string, body: string) => { require('documents.write'); return this.port.editDocument(id, body, manifest.id); },

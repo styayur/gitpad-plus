@@ -5,7 +5,7 @@ void(async()=>{
   const wait=ms=>new Promise(resolve=>setTimeout(resolve,ms));
   const until=async(predicate,label,attempts=180)=>{for(let i=0;i<attempts;i++){const value=await predicate();if(value)return value;await wait(250);}throw Error('Timeout: '+label);};
   const check=(name,value)=>{if(!value)throw Error(name);checks.push({name,passed:true});};
-  const button=label=>[...document.querySelectorAll('button')].find(node=>node.checkVisibility()&&(node.getAttribute('aria-label')??node.textContent.trim())===label);
+  const button=(label,scope=document)=>[...scope.querySelectorAll('button')].find(node=>node.checkVisibility()&&(node.getAttribute('aria-label')??node.textContent.trim())===label);
   const click=label=>{if(!button(label)&&['Settings','Image','Source peek','Paste image','Copy note link','Block link','Selection link','Move to trash','Check recovery'].includes(label))document.querySelector('.note-actions summary')?.click();const node=button(label);if(!node)throw Error('Missing button: '+label);node.click();};
   // Alpha.2 and wide windows expose the original toolbar and footer. The
   // current phone layout puts save state in the top bar and docks commands
@@ -102,22 +102,27 @@ void(async()=>{
       const touch=node=>{if(typeof node==='string')node=button(node);if(!node)throw Error('Native action unavailable');node.scrollIntoView({block:'center'});const bounds=node.getBoundingClientRect();NativeAcceptance.press(bounds.x+bounds.width/2,bounds.y+bounds.height/2,innerWidth,80);};
       const recycle=async()=>{const bounds=point();NativeAcceptance.swipe(bounds.right-24,bounds.y+bounds.height/2,bounds.right-116,bounds.y+bounds.height/2,innerWidth);await until(()=>new DOMMatrix(getComputedStyle(row().querySelector('.open-note')).transform).m41===-88,'native swipe reveals action');touch(row().querySelector('.recycle-note'));await until(async()=> (await rpc('documents.trash')).some(note=>note.id===id),'native recycled note');};
       await recycle();check('Native recycle keeps exact source pair',NativeAcceptance.sourcePairDigest(id,true)===pair);
+      await until(()=>button('Undo'),'native undo available');
       NativeAcceptance.screenshot('trash-native-recycled');touch('Undo');
       await until(async()=>!(await rpc('documents.trash')).some(note=>note.id===id),'native undo completed');
       check('Native Undo keeps Markdown and sidecar bytes',NativeAcceptance.sourcePairDigest(id,false)===pair);
       check('Native Undo keeps all identities and metadata',JSON.stringify(await rpc('documents.load',{id}))===JSON.stringify(before));
+      await until(()=>[...document.querySelectorAll('.note-row .open-note small span')].some(node=>node.textContent===id.slice(-6)),'restored day row');
       await recycle();
       if(phone()){
         touch('More');await until(()=>button('Settings, plugins and appearance'),'mobile settings for trash');
         touch('Settings, plugins and appearance');
       }else touch('Settings');
-      await until(()=>document.querySelector('dialog[open]'),'settings for trash');
-      touch('Trash');await until(()=>document.querySelector('dialog[aria-label=Trash]'),'local trash dialog');
+      const settingsDialog=await until(()=>document.querySelector('dialog[aria-label=Settings][open]'),'settings for trash');
+      // More has a second Trash button behind the native modal.
+      touch(button('Trash',settingsDialog));await until(()=>document.querySelector('dialog[aria-label=Trash]'),'local trash dialog');
       touch('Restore '+before.header.title);await until(async()=>!(await rpc('documents.trash')).some(note=>note.id===id),'native trash restore completed');
       check('Native Trash restore keeps source pair and UUIDs',NativeAcceptance.sourcePairDigest(id,false)===pair&&JSON.stringify(await rpc('documents.load',{id}))===JSON.stringify(before));
       checks.push({name:'Native file source pair digests',before:JSON.parse(pair),after:JSON.parse(NativeAcceptance.sourcePairDigest(id,false))});
       NativeAcceptance.screenshot('trash-native-restored');
-      touch('Close trash');touch('Close settings');
+      touch('Close trash');
+      await until(()=>!document.querySelector('dialog[aria-label=Trash]'),'trash closed before dismissing settings');
+      touch('Close settings');
     }else if(phase==='writing-end'||phase==='writing-end-two-pane'){
       if(splitOpen()){click('Close second pane');await until(()=>!splitOpen(),'single pane before long writing');}
       const selected=()=>document.querySelector('[role=tab][aria-selected=true]')?.title;
@@ -343,7 +348,15 @@ void(async()=>{
       // The Java runner performs the final UI click and verifies the reloaded page/files.
     }else if(phase.startsWith('performance')){
       const fixture=JSON.parse(NativeAcceptance.fixtureInfo());
+      // The large import is asynchronous. Keep first observation and elapsed
+      // time to completeness separate from the post-import query measurement.
+      const openedAt=performance.now(),first=await rpc('documents.list');
+      const firstListMs=performance.now()-openedAt;
+      // Earlier phases also leave notes. Only the fixture query proves coverage.
+      await until(async()=>(await rpc('documents.list',{search:'Benchmark'})).length===fixture.notes,'indexed fixture coverage',360);
+      const waitForCoverageMs=performance.now()-openedAt;
       let start=performance.now();const notes=await rpc('documents.list');const listMs=performance.now()-start;
+      checks.push({name:'Native import and first list observation',firstListMs,firstCount:first.length,waitForCoverageMs});
       check('Native app lists the 1000 generated source-pair fixtures',notes.length>=fixture.notes);
       start=performance.now();const found=await rpc('documents.list',{search:'Benchmark'});const searchMs=performance.now()-start;
       check('Native SQLite search returns all 1000 fixtures',found.length===1000);

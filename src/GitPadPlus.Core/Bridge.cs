@@ -10,7 +10,10 @@ public record RpcResponse(int ProtocolVersion, string RequestId, JsonElement? Re
 public record CreateParams(string Date, string Title);
 public record IdParams(Guid Id);
 public record DeleteParams(Guid Id, long Revision);
-public record QueryParams(string? Date = null, string? Search = null);
+public record QueryParams(string? Date = null, string? Search = null)
+{
+    public bool CountsOnly { get; init; }
+}
 public record NoteCursor(string Date, Guid Id);
 public record PageQuery(int Limit, string? From = null, string? Through = null, string? Search = null, NoteCursor? After = null);
 public record MonthParams(string Month);
@@ -144,6 +147,11 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "documents.list":
             case "calendar.query":
                 var query = Get<QueryParams>(parameters);
+                if (method == "calendar.query" && query.CountsOnly)
+                {
+                    if (query.Search is not null) throw new ArgumentException("Calendar counts cannot include a search.");
+                    return Element(store.CalendarCounts(query.Date));
+                }
                 return Element(store.List(query.Date, query.Search));
             case "documents.create":
                 var create = Get<CreateParams>(parameters);

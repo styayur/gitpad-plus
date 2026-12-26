@@ -614,6 +614,38 @@ public sealed class VaultTests : IDisposable
         Assert.Null(Identity.LinkFromActivationArguments("gitpadplus://note/"+Guid.NewGuid()));
         Assert.Null(Identity.LinkFromActivationArguments(null));
     }
+    [Fact] public void CalendarCountsProjectOnlyAuthorizedDaysAndKeepTheOriginalQuery()
+    {
+        var store = Store();
+        store.Create("2026-01-02","private title");
+        store.Create("2026-01-02","same date");
+        store.Create("2026-02-12","another date");
+        var bridge = new Bridge(store);
+        JsonElement Call(string method, object parameters) =>
+            JsonSerializer.Deserialize<JsonElement>(bridge.Handle(JsonSerializer.Serialize(
+                new { protocolVersion = 1, requestId = "counts", method, @params = parameters })));
+        const string pluginId = "official-calendar-stats";
+        JsonElement Query(object args) => Call("plugins.invoke", new { pluginId, method = "calendar.query", @params = args });
+        var all = new { countsOnly = true };
+        Assert.Equal("Forbidden", Query(all).GetProperty("error").GetProperty("code").GetString());
+        Assert.Equal(JsonValueKind.Null, Call("plugins.activate", new { pluginId }).GetProperty("error").ValueKind);
+        var counts = Query(all).GetProperty("result");
+        Assert.Equal(2, counts.GetArrayLength());
+        Assert.Equal("2026-01-02",counts[0].GetProperty("date").GetString());
+        Assert.Equal(2,counts[0].GetProperty("count").GetInt32());
+        Assert.Equal(1,counts[1].GetProperty("count").GetInt32());
+        Assert.All(counts.EnumerateArray(), row => Assert.Equal(2,row.EnumerateObject().Count()));
+        Assert.Equal(0,Query(new { countsOnly = true, date = "2026-01-03" }).GetProperty("result").GetArrayLength());
+        Assert.Equal(1,Query(new { countsOnly = true, date = "2026-01-02" }).GetProperty("result").GetArrayLength());
+        Assert.NotEqual(JsonValueKind.Null,Query(new { countsOnly = true, date = "invalid" }).GetProperty("error").ValueKind);
+        Assert.NotEqual(JsonValueKind.Null,Query(new { countsOnly = true, search = "x" }).GetProperty("error").ValueKind);
+        var previous = Query(new { }).GetProperty("result");
+        Assert.Equal(3,previous.GetArrayLength());
+        Assert.Contains(previous.EnumerateArray(),row => row.GetProperty("title").GetString()=="private title");
+        Call("plugins.deactivate", new { pluginId });
+        Assert.Equal("Forbidden", Query(all).GetProperty("error").GetProperty("code").GetString());
+    }
+
     [Fact] public void NativeCoreEnforcesPackagedPluginCapabilities()
     {
         var bridge = new Bridge(Store());

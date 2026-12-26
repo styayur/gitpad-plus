@@ -182,6 +182,25 @@ describe('Plugin SDK',()=>{
     const host=new PluginHost(port);const plugin=definePlugin({manifest:{...toolbar.manifest,id:'failing-plugin'},activate:api=>{api.registerCommand({id:'fail',title:'fail',run:()=>{throw new Error('plugin bug');}});},deactivate:()=>{throw new Error('cleanup bug');}});
     await host.activate(plugin,plugin.manifest.permissions);await host.commands.get('failing-plugin:fail')!.run();expect(host.errors).toHaveLength(1);await host.dispose();expect(host.commands.size).toBe(0);expect(host.errors).toHaveLength(2);
   });
+  it('decorates from counts alone and removes the last note on a day',async()=>{
+    const date='2026-10-31';
+    const queryCalendar=vi.fn(port.queryCalendar);
+    const queryCalendarCounts=vi.fn(async(day:string|undefined)=>day?[]:[{date,count:100000}]);
+    const host=new PluginHost({...port,queryCalendar,queryCalendarCounts});
+    const plugin=createCalendarStatsPlugin();
+    await host.activate(plugin,plugin.manifest.permissions);
+    expect([...host.decorations.values()]).toEqual([{date,label:'100000 notes'}]);
+    expect(queryCalendarCounts).toHaveBeenCalledWith(undefined,plugin.manifest.id);
+    host.emit('documents.changed',{kinds:['body','title']});
+    expect(queryCalendarCounts).toHaveBeenCalledTimes(1);
+    host.emit('calendar.changed',date);
+    await vi.waitFor(()=>expect(host.decorations.size).toBe(0));
+    expect(queryCalendarCounts).toHaveBeenCalledWith(date,plugin.manifest.id);
+    expect(queryCalendar).not.toHaveBeenCalled();
+    await host.deactivate(plugin.manifest.id);
+    host.emit('calendar.changed',date);
+    expect(queryCalendarCounts).toHaveBeenCalledTimes(2);
+  });
   it('does not register late calendar results after unloading',async()=>{
     let finish!:(value:{id:string;date:string;title:string}[])=>void;
     const host=new PluginHost({...port,queryCalendar:()=>new Promise(resolve=>{finish=resolve;})});
