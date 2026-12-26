@@ -63,6 +63,19 @@ no image bytes. The protocol v1 compatibility path still accepts media.read,
 with the same validation. Decoded WebView pixel buffers and active DOM nodes
 are outside the resolution cache budget.
 
+A view-local IntersectionObserver releases queued reads as nodes leave the
+viewport. Two slots cover URL resolution through the first decode attempt.
+Repeated small references can share a decoded resource. For originals larger
+than 65,536 pixels the editor keeps up to 24 MiB of estimated offscreen RGBA
+pixels for 350 ms to avoid oscillation during scroll. It then detaches the
+source, preserving the layout and a local preview up to 96 pixels on the long
+edge. Previews have a separate 4 MiB budget for their encoded strings and
+estimated pixels. Returning to the node reloads the full original through
+the same checked channel. Closing the view clears observers, timers, previews
+and pending bindings. Neither previews nor presentation URLs are serialized.
+These limits apply per editor. Visible originals, animation frames, decoder
+internals, compositor buffers and WebView processes require separate measurement.
+
 ## Derived index and long-running storage tests
 
 The pair head, Markdown and sidecar remain authoritative. A save verifies the

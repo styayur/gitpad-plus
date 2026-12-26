@@ -15,6 +15,7 @@ interface Item {
 // Keep previews strictly local to this editor. Only sample images that the
 // current view has already decoded from an integrity-checked local response.
 class Previews {
+  private static readonly budget = 4 * 1024 * 1024;
   private entries = new Map<HTMLImageElement,number>();
   private bytes = 0;
 
@@ -30,12 +31,12 @@ class Previews {
     canvas.width = Math.max(1,Math.round(img.naturalWidth * scale));
     canvas.height = Math.max(1,Math.round(img.naturalHeight * scale));
     try {
-      const ctx = canvas.getContext('2d');
+      const ctx = canvas.getContext('2d',{willReadFrequently:true});
       if (ctx) {
         ctx.drawImage(img,0,0,canvas.width,canvas.height);
         const url = canvas.toDataURL();
         const cost = 2 * url.length + 4 * canvas.width * canvas.height;
-        while (this.entries.size && this.bytes + cost > 4 * 1024 * 1024)
+        while (this.entries.size && this.bytes + cost > Previews.budget)
           this.drop(this.entries.keys().next().value!);
         img.style.background = 'center / contain no-repeat url("'+url+'")';
         this.entries.set(img,cost);
@@ -58,8 +59,15 @@ export class ImageViewport {
   // Keep only pending bindings. Drain identical small references once, never
   // re-scan the entire document for every decoded image.
   private pending = new Map<string, Set<Item>>();
+  // During scroll a newly decoded image can move a neighbour just outside
+  // the viewport for a frame. Give it a short, byte-limited reuse window.
+  private cooling = new Map<Item,{timer:number; bytes:number}>();
+  private coolingBytes = 0;
   private active = 0;
   private capture?: (path:string,bind:(url:string)=>void)=>void;
+  // The editor is itself a scroll container. Newer engines also expand its
+  // clipping rectangle, older ones still have the outer root margin.
+  private readonly margin = {rootMargin:'160px',scrollMargin:'160px'};
   private observer = new IntersectionObserver(entries=>{
     for(const entry of entries) {
       const item = this.items.get(entry.target);
@@ -68,7 +76,7 @@ export class ImageViewport {
       if(item.near) this.enqueue(item);
       else this.release(item);
     }
-  },{rootMargin:'480px'});
+  },this.margin);
 
   constructor(private readonly assets:AssetCache) {}
 
@@ -99,7 +107,7 @@ export class ImageViewport {
     this.pending.set(item.path,group);
     img.removeAttribute('src');
     img.decoding='async';
-    img.style.minHeight='1em';
+    img.style.minHeight=img.dataset.type==='image-block' ? '10em' : '1em';
     this.items.set(img,item);
     this.observer.observe(img);
     const destroy = instance.destroy?.bind(instance);
@@ -123,6 +131,7 @@ export class ImageViewport {
   };
 
   private enqueue(item:Item) {
+    this.forget(item);
     if(item.loading || item.img.hasAttribute('src')) return;
     this.queued.add(item);
     this.pump();
@@ -178,11 +187,35 @@ export class ImageViewport {
 
   private release(item:Item) {
     const {img}=item;
-    if(!item.loading && this.items.has(img) && img.hasAttribute('src') &&
-       img.naturalWidth * img.naturalHeight > 65536) this.previews.replace(img);
+    // A frame of empty placeholders can temporarily fit many images. Drop
+    // stale work once the first decoded image pushes later ones out of view.
+    if(!item.first || this.pending.has(item.path)) this.queued.delete(item);
+    if(item.loading || !this.items.has(img) || !img.hasAttribute('src') || this.cooling.has(item)) return;
+    const bytes=img.naturalWidth * img.naturalHeight * 4;
+    if(bytes <= 256 * 1024) return;
+    const limit=24 * 1024 * 1024;
+    if(bytes > limit) return this.previews.replace(img);
+    while(this.coolingBytes + bytes > limit) this.shrink(this.cooling.keys().next().value!);
+    this.coolingBytes+=bytes;
+    this.cooling.set(item,{bytes,timer:window.setTimeout(()=>this.shrink(item),350)});
+  }
+
+  private forget(item:Item) {
+    const entry=this.cooling.get(item);
+    if(!entry) return;
+    window.clearTimeout(entry.timer);
+    this.coolingBytes-=entry.bytes;
+    this.cooling.delete(item);
+  }
+
+  private shrink(item:Item) {
+    this.forget(item);
+    if(!item.near && this.items.has(item.img) && item.img.naturalWidth)
+      this.previews.replace(item.img);
   }
 
   private remove(item:Item) {
+    this.forget(item);
     this.unbind(item);
     this.items.delete(item.img);
     this.observer.unobserve(item.img);

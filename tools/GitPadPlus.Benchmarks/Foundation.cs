@@ -21,7 +21,7 @@ internal static class Foundation
     private static int Count(string scenario) => scenario switch
     {
         "dual" or "disabled" => 8,
-        "250k" or "1m" or "anchors" or "mixed" or "images" => 1,
+        "250k" or "1m" or "anchors" or "mixed" or "images" or "photos" => 1,
         _ when int.TryParse(scenario, out var count) && count is 0 or 1 or 100 or 1000 or 10000 or 100000 => count,
         _ => throw new ArgumentException("Expected a supported Foundation scenario.")
     };
@@ -65,6 +65,7 @@ internal static class Foundation
             "250k" => LongText(250_000),
             "1m" => LongText(1_000_000),
             "mixed" => string.Concat(Enumerable.Repeat("> - nested 中文\n>   - 子項\n\n|A|B|\n|-|-|\n|אב|日|\n\n$$\nx^2\n$$\n\n~~~ts\nlet n = 42\n~~~\n\n:::opaque\nkeep\n:::\n\n", 128)),
+            "photos" => "Large photo collection\n\n" + image,
             "images" => "Image collection\n\n" + string.Concat(Enumerable.Repeat($"![synthetic]({image})\n\n", 256)),
             _ => $"journal token{index} 中文 测试 日本語 한국어 مرحبا 👋\n\nDeterministic fixture {index}.\n"
         };
@@ -87,6 +88,19 @@ internal static class Foundation
             image = "../Assets/" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + ".png";
             if (verify ? !File.ReadAllBytes(Path.Combine(vault, "Assets", Path.GetFileName(image))).SequenceEqual(bytes)
                 : store!.ImportImage("pixel.png", bytes) != image) throw new InvalidDataException("Image mismatch.");
+        }
+        if (scenario == "photos")
+        {
+            var references = new StringBuilder();
+            for (int i = 0; i < 16; i++)
+            {
+                var bytes = PhotoFixture.Create(Seed, i);
+                string path = "../Assets/" + Convert.ToHexStringLower(SHA256.HashData(bytes)) + ".png";
+                if (verify ? !File.ReadAllBytes(Path.Combine(vault, "Assets", Path.GetFileName(path))).SequenceEqual(bytes)
+                    : store!.ImportImage("panel.png", bytes) != path) throw new InvalidDataException("Photo mismatch.");
+                references.Append($"![panel {i}]({path})\n\n");
+            }
+            image = references.ToString();
         }
         string journal = Path.Combine(vault, "Journal"), anchors = Path.Combine(vault, ".gitpad", "anchors");
         using var digest = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);

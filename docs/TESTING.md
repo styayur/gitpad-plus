@@ -60,7 +60,7 @@ dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --foun
 node tools/measure-editor.mjs artifacts/browser-250k 250k 31
 ```
 
-Fixture version foundation-1 uses seed 261226 for deterministic IDs, fixed dates and generated content. Use 0, 1, 100, 1000, 10000 or 100000 notes, 250k or 1m UTF-16 units, anchors (2,000 selections), mixed (nested blocks, tables, math, code and opaque directives), images (256 references to one small PNG), dual or disabled (eight tabs and two panes with official plugins on or off). The manifest covers the ordered Markdown and sidecar bytes. Verify pristine fixtures before editing. Ownership markers, modification times and disposable indexes are host specific. The generator writes pairs directly, so population time does not measure durable creation.
+Fixture version foundation-1 uses seed 261226 for deterministic IDs, fixed dates and generated content. Use 0, 1, 100, 1000, 10000 or 100000 notes, 250k or 1m UTF-16 units, anchors (2,000 selections), mixed (nested blocks, tables, math, code and opaque directives), images (256 references to one small PNG), photos (16 distinct 2048 × 1536 grayscale PNGs), dual or disabled (eight tabs and two panes with official plugins on or off). The manifest covers the ordered Markdown and sidecar bytes. Verify pristine fixtures before editing. Ownership markers, modification times and disposable indexes are host specific. The generator writes pairs directly, so population time does not measure durable creation.
 
 The Core run creates its own fixture, checks counts and readback, and measures initial indexing, a warm loop, up to five process-local reopens and a full rebuild. Raw samples include wall time in ms, process CPU deltas, approximate allocated bytes, working set and cumulative GC counts. Percentiles use nearest rank and include the first observation. A single rebuild is a sample, not a latency estimate. Durability timings include real writes. CI checks fixture and correctness invariants only. Compare timings on a quiet fixed host, retaining failed runs, raw data and outliers.
 
@@ -118,6 +118,15 @@ command and either DELETE or WAL. An open coordinator connection remains for
 every mode. totalMs ends at commit, excluding close and final checkpoint.
 Each run checks the row count and database integrity. These results cannot
 qualify a journal change in the application.
+
+The Windows `photos` scenario checks the full decoded dimensions of every panel
+in order, then returns to panel zero. Each visit records the count of DOM
+images reporting full resolution and the time from the scroll request to the
+first matching observation. Process samples at panels zero, seven, fifteen
+and zero again are snapshots. Neither the number of decoded DOM elements nor
+the size of the encoded assets is a measure of total GPU or decoder memory.
+Verify before visiting the panels. Verification regenerates all 16 files
+and compares each byte as well as checking the fixture manifest.
 
 Use 10000 with measure-windows.mjs for a new monitored-vault import run.
 It waits for the completed native index trace, counts 868 January notes

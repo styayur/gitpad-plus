@@ -13,7 +13,7 @@ const [dir, scenario, n, binary, generator] = process.argv.slice(2);
 const count = Number(n);
 if (platform()!=='win32' || !dir || existsSync(dir) || !Number.isInteger(count) || count<1 || count>10000 ||
     !binary || basename(binary)!=='GitPadPlus.App.exe' || !generator ||
-    !['1','resize','100','10000','dual','disabled','250k','1m','mixed','images','anchors'].includes(scenario))
+    !['1','resize','100','10000','dual','disabled','250k','1m','mixed','images','photos','anchors'].includes(scenario))
   throw Error('Expected Windows, new directory, supported fixture, positive sample count, app exe and Release generator DLL');
 const exe = resolve(binary), out = resolve(dir), seed = join(out,'seed'), vault = join(seed,'Vault');
 const powershell = (...args) => execFileSync('pwsh.exe',['-NoProfile','-NonInteractive',...args],
@@ -58,6 +58,7 @@ try {
   await page.waitForFunction(()=>document.documentElement.dataset.workspaceReady==='true' && !!window.HybridWebView);
   raw({workspaceMs:performance.now()-start,webview:browser.version()});
   sample('open');
+  if(scenario==='photos') await visitPhotos(page);
   const {latency,written}=await measureInput({page,scenario,count,record:raw,vault,start,errors});
   sample('saved');
   const switches=[];
@@ -208,4 +209,23 @@ async function measureWindowChanges(page) {
       throw Error('Visible native layout or saved contents did not survive resize');
   }
   return rows;
+}
+
+// Sample only after an actual full-resolution decode. A thumbnail, missing
+// image or a partially visited document can never count as a completed pass.
+async function visitPhotos(page) {
+  const photos=page.locator('.ProseMirror img');
+  await photos.nth(15).waitFor({state:'attached'});
+  if(await photos.count()!==16) throw Error('Expected 16 different photo nodes');
+  for(const index of [...Array(16).keys(),0]) {
+    const started=performance.now();
+    await photos.nth(index).evaluate(img=>img.scrollIntoView({block:'center'}));
+    await page.waitForFunction(i=>{
+      const img=document.querySelectorAll('.ProseMirror img')[i];
+      return img.complete && img.naturalWidth===2048 && img.naturalHeight===1536;
+    },index);
+    const live=await photos.evaluateAll(images=>images.filter(img=>img.complete && img.naturalWidth===2048).length);
+    raw({kind:'photo',index,live,scrollToOriginalMs:performance.now()-started});
+    if(index===0 || index===7 || index===15) sample('photo-'+index);
+  }
 }
