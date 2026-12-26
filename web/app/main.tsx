@@ -5,6 +5,7 @@ import { RpcClient, NativeTransport } from '../bridge/client';
 import { HttpTransport } from '../bridge/http';
 import { changes, indexByDate, updateSummary, type Change } from './changes';
 import type { Note, Summary, Settings } from '../bridge/types';
+import { localImageUrl } from '../editor/asset-cache';
 import { DocumentSession } from '../editor/session';
 import type { EditorHandle } from '../editor/Editor';
 import { parseLink } from '../anchors';
@@ -98,7 +99,7 @@ function App() {
     pendingQuery.current = query;
     const term = restoring ? '' : currentSearch.current;
     try {
-      const result = await rpc.call<Summary[]>('documents.list',{search:term || null},query.signal,60_000);
+      const result = await rpc.call<Summary[]>(term?'documents.search':'documents.list',{search:term || null},query.signal,60_000);
       if (current !== loadGeneration.current || (!restoring && term !== currentSearch.current)) return;
       setNotes(result);
       const byId = new Map(result.map(note => [note.id,note]));
@@ -294,7 +295,11 @@ function App() {
   }
   async function copy(level:'note'|'block'|'selection') {try{const value=level==='note'&&session?`gitpadplus://note/${session.note.header.id}`:level==='block'?editor.current?.blockLink():editor.current?.selectionLink();if(!value)throw new Error('Select text inside one paragraph first');await flush();await navigator.clipboard.writeText(value);setMessage('Link copied');}catch(e){error(e);}}
   const upload=async(file:File)=>{if(file.size>16_000_000)throw new Error('Images must be at most 16 MB.');const bytes=new Uint8Array(await file.arrayBuffer());let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));return await rpc.call<string>('media.import',{filename:file.name,base64:btoa(binary)});};
-  const imageUrl=async(path:string)=>{if(!path.startsWith('../Assets/'))return /^(https?:|data:|javascript:)/i.test(path)?'':path;return rpc.call<string>('media.read',{path});};
+  const prefix = useRef<Promise<string> | null>(null);
+  const imageUrl = async (path:string) => {
+    prefix.current ??= rpc.call<string>('media.prefix').catch(()=> '');
+    return localImageUrl(await prefix.current,path) ?? rpc.call<string>('media.read',{path});
+  };
   const pickImage=import.meta.env.DEV?undefined:async()=>{await flush();return rpc.call<string|null>('media.pickImage',{},undefined,300_000);};
   async function importMarkdown(text:string){await create();const current=sessionRef.current;if(!current)return;current.edit(text,[]);await current.flush();await open(current.note.header.id);}
   function closeSettings(){if(pendingPluginIds.current.size===0)setShowSettings(false);}
