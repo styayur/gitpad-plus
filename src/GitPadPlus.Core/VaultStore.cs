@@ -331,6 +331,19 @@ public sealed partial class VaultStore
             transaction.Commit();
         }
     }
+    private bool startupIssuesRead;
+    internal RecoveryIssue[] StartupIssues()
+    {
+        lock (gate)
+        {
+            // Only the first WebView may reuse the constructor's refresh.
+            // Recreated views share the store and must check again.
+            if (startupIssuesRead) RefreshIndex();
+            startupIssuesRead = true;
+            return RecoveryIssues.ToArray();
+        }
+    }
+
     private sealed record FileStamp(long MarkdownLength, long MarkdownTicks, long AnchorLength, long AnchorTicks, string? Issue = null);
     private FileStamp StampOf(Guid id)
     {

@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import {test,expect} from '@playwright/test';
+
+test('a large result list supports scrolling, resizing and replacement without creating all DOM nodes',async({page})=>{
+  const notes = Array.from({length:2000},(_,index)=>({
+    id:`01000000-0000-7000-8000-${String(index).padStart(12,'0')}`,
+    date:'2026-01-01',title:'Result '+index,tags:[]
+  }));
+  await page.route('**/rpc',async route=>{
+    const data=route.request().postDataJSON();
+    const send = (result:unknown) => route.fulfill({json:{result,error:null,protocolVersion:1,requestId:data.requestId}});
+    if (data.method==='workspace.get') return send({tabs:[],activeId:null,sequence:0});
+    if (data.method==='workspace.save') return send(data.params);
+    if (data.method==='documents.list') return send(data.params.search==='last' ? notes.slice(-1) : notes);
+    await route.continue();
+  });
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const search = page.getByRole('searchbox',{name:'Search notes'});
+  await search.fill('Result');
+  const rows=page.locator('nav[aria-label=Notes] .note-row');
+  await expect(rows.first()).toContainText('Result 0');
+  await expect.poll(()=>rows.count()).toBeLessThan(100);
+  await page.locator('aside').evaluate(node=>{node.scrollTop=node.scrollHeight;});
+  await expect(rows.last()).toContainText('Result 1999');
+  await page.setViewportSize({width:1150,height:600});
+  await expect(rows.last()).toContainText('Result 1999');
+  await search.fill('last');
+  await expect(rows).toHaveCount(1);
+  await expect(rows.first()).toContainText('Result 1999');
+});

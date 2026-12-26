@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useRef, useState } from 'react';
 import { Crepe } from '@milkdown/crepe';
-import { editorViewCtx, commandsCtx, parserCtx } from '@milkdown/kit/core';
+import { editorViewCtx, commandsCtx, parserCtx, documentSerializerCtx, markdownSourceKey } from '@milkdown/kit/core';
 import { $prose } from '@milkdown/kit/utils';
 import { toggleStrongCommand, toggleEmphasisCommand, wrapInBulletListCommand, blockquoteSchema, toggleLinkCommand, insertImageCommand } from '@milkdown/kit/preset/commonmark';
 import { toggleStrikethroughCommand } from '@milkdown/kit/preset/gfm';
 import { toggleMark, wrapIn } from '@milkdown/kit/prose/commands';
-import { Plugin, TextSelection, type SelectionBookmark } from '@milkdown/kit/prose/state';
-import { prosemirrorToYXmlFragment } from 'y-prosemirror';
-import * as Y from 'yjs';
-import { identityPlugin, blockKey, sourceBlocks } from './identity';
+import { Plugin, TextSelection, type EditorState, type SelectionBookmark } from '@milkdown/kit/prose/state';
+import { identityPlugin, blockKey, blockById, sourceBlocks } from './identity';
+import { sameBlocks } from './block-equality';
 import { directives, directiveMark, foldNode, opaqueDirective, calloutBlockquote } from './extensions';
 import { MarkdownPeek } from './peek';
 import { caretVisibilityPlugin } from './caret';
@@ -22,7 +21,7 @@ import '@milkdown/crepe/theme/frame.css';
 import { markEditorReady } from '../app/startup';
 
 export interface EditorHandle { command(name: string): void; selectionLink(): string | null; blockLink(): string | null; repairSelection(id:string): boolean; navigate(target: {block?: string; selection?: string}): string }
-export function Editor({session, settings, handle, upload, imageUrl, pasteImage,pickImage}: {session: DocumentSession; settings: Settings; handle: (value: EditorHandle | null) => void; upload: (file: File) => Promise<string>; imageUrl: (path: string) => Promise<string>;pasteImage:()=>Promise<string>;pickImage?:()=>Promise<string|null>}) {
+export const Editor = memo(function Editor({session, settings, handle, upload, imageUrl, pasteImage,pickImage}: {session: DocumentSession; settings: Settings; handle: (value: EditorHandle | null) => void; upload: (file: File) => Promise<string>; imageUrl: (path: string) => Promise<string>;pasteImage:()=>Promise<string>;pickImage?:()=>Promise<string|null>}) {
   const root = useRef<HTMLDivElement>(null);
   const [ready, setReady] = useState(false), [failure, setFailure] = useState('');
   const [, redraw] = useState(0);
@@ -32,12 +31,11 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
   useEffect(() => {
     let alive = true;
     const ySession = new LiveAnchors();
-    const yTree = new Y.Doc();
+    let source = new SourceDocument(session.body);
     peek.current = new MarkdownPeek(() => { if (alive) redraw(n => n + 1); });
-    const original = new SourceDocument(session.body);
-    if (original.unsupported().length) {
+    if (source.unsupported().length) {
       setFailure('This document contains HTML/frontmatter inside its body. Preserved read-only; export or edit the Markdown externally.');
-      return () => { alive=false; peek.current?.dispose(); ySession.dispose(); yTree.destroy(); };
+      return () => { alive=false; peek.current?.dispose(); ySession.dispose(); };
     }
     // Crepe's stable LaTeX feature requires its optional code-block component.
     // ProseMirror remains the document editor; CodeMirror is confined to code blocks.
@@ -48,29 +46,41 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
     void editor.editor.remove(blockquoteSchema);
     editor.editor.use(calloutBlockquote).use(directives).use(directiveMark).use(foldNode).use(opaqueDirective).use($prose(() => identityPlugin(session.blocks))).use($prose(caretVisibilityPlugin));
     let initialized = false;
-    const capture = (value: string) => {
-      if (!alive || !initialized) return;
-      const body = preserveSource(session.body, value);
-      editor.editor.action(ctx => {
-        const view = ctx.get(editorViewCtx);
-        // A ProseMirror/Yjs projection is maintained in the same session. W3C remains persistent authority.
-        prosemirrorToYXmlFragment(view.state.doc, yTree.getXmlFragment('prosemirror'));
-        for(const block of blockKey.getState(view.state)?.live??[])if(block.node.isTextblock)ySession.update(block.id,block.node.textContent);
-        session.selections=session.selections.map(anchor=>{
-          const block=blockKey.getState(view.state)?.live.find(b=>b.id===anchor.blockId&&b.node.isTextblock);if(!block)return anchor;
-          const location=ySession.resolve(anchor,block.node.textContent);
-          if(location.state!=='resolved')return anchor;
-          const rebased={...createAnchor(block.id,block.node.textContent,location.start,location.end),id:anchor.id};ySession.track(rebased,block.node.textContent);return rebased;
-        });
-        const blocks=sourceBlocks(blockKey.getState(view.state), body);
-        if (body !== session.body||JSON.stringify(blocks)!==JSON.stringify(session.blocks)) session.edit(body, blocks);
+    // Only live selections consume Yjs. Update them on every relevant
+    // transition, even when Markdown snapshots are coalesced.
+    const rebaseSelections = (state: EditorState, previous?: EditorState) => {
+      if (!session.selections.length) return;
+      const blocks = blockKey.getState(state);
+      const old = previous && blockKey.getState(previous);
+      session.selections = session.selections.map(anchor => {
+        const block = blockById(blocks, anchor.blockId);
+        if (!block?.node.isTextblock || blockById(old, anchor.blockId)?.node === block.node) return anchor;
+        const text = block.node.textContent;
+        ySession.update(block.id, text);
+        const location = ySession.resolve(anchor, text);
+        if (location.state !== 'resolved') return anchor;
+        const rebased = {...createAnchor(block.id, text, location.start, location.end), id:anchor.id};
+        ySession.track(rebased, text);
+        return rebased;
+      });
+    };
+    const capture = (state: EditorState, previous: EditorState) => {
+      if (!alive || !initialized || state.doc === previous.doc) return;
+      rebaseSelections(state, previous);
+      const serialize = editor.editor.action(ctx => ctx.get(documentSerializerCtx));
+      session.defer(prior => {
+        const serialized = serialize(state.doc, markdownSourceKey.getState(state));
+        if (source.raw !== prior) source = new SourceDocument(prior);
+        const body = preserveSource(prior, serialized, source);
+        if (source.raw !== body) source = new SourceDocument(body);
+        return {body, blocks:sourceBlocks(blockKey.getState(state), body, source)};
       });
     };
     const pendingNativeDrops=new Map<string,SelectionBookmark>();
     editor.editor.use($prose(() => new Plugin({state:{init:()=>null,apply:transaction=>{
       for(const [id,bookmark] of pendingNativeDrops)pendingNativeDrops.set(id,bookmark.map(transaction.mapping));return null;
     }},view: () => ({update: (view, previous) => {
-      if (!view.state.doc.eq(previous.doc)) capture(editor.getMarkdown());
+      capture(view.state, previous);
     }})})));
     const onDoubleClick = (event: MouseEvent) => {
       if (!settings.markdownPeek || settings.nativeWordSelection) return;
@@ -132,10 +142,14 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
         // still needs restoring even when no structural insertion was needed.
         if(transaction.docChanged||tails.length)view.dispatch(transaction.setMeta(blockKey,'restoreSavedTail').setMeta('addToHistory',false));
       });
+      // Install restored identities and live positions before accepting input.
+      editor.editor.action(ctx => {
+        const {state} = ctx.get(editorViewCtx);
+        rebaseSelections(state);
+        const blocks = sourceBlocks(blockKey.getState(state), source.raw, source);
+        if (!sameBlocks(blocks, session.blocks)) session.edit(source.raw, blocks);
+      });
       initialized = true; setReady(true);
-      markEditorReady();
-      // Persist reconstructed identities without normalizing the untouched source.
-      capture(session.body);
       handle({
         navigate(target) { return editor.editor.action(ctx=>{
           const view=ctx.get(editorViewCtx),live=blockKey.getState(view.state)?.live??[];
@@ -171,7 +185,7 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
             if (!block || selection.empty || !block.node.isTextblock) return null;
             const anchor = createAnchor(block.id, block.node.textContent, selection.from-block.pos-1, selection.to-block.pos-1);
             ySession.track(anchor,block.node.textContent);
-            session.blocks = sourceBlocks(blockKey.getState(view.state), session.body);
+            session.materialize();
             session.addSelection(anchor);
             return `gitpadplus://note/${session.note.header.id}?selection=${anchor.id}`;
           });
@@ -186,8 +200,13 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
         }); },
         blockLink() { return editor.editor.action(ctx => { const view=ctx.get(editorViewCtx); const block=[...blockKey.getState(view.state)?.live??[]].reverse().find(b => b.pos<=view.state.selection.from && view.state.selection.from <= b.pos+b.node.nodeSize); if(!block)return null; session.edit(session.body, sourceBlocks(blockKey.getState(view.state),session.body)); return `gitpadplus://note/${session.note.header.id}?block=${block.id}`; }); },
       });
+      markEditorReady();
     }).catch(e => { if (alive) setFailure(String(e)); });
-    return () => { alive = false; initialized = false;pendingNativeDrops.clear();window.removeEventListener('HybridWebViewMessageReceived',onNativeDrop); peek.current?.dispose(); handle(null);root.current?.removeEventListener('dblclick',onDoubleClick); root.current?.removeEventListener('click',onClick);root.current?.removeEventListener('paste',onPaste,true);root.current?.removeEventListener('drop',onDrop,true);root.current?.removeEventListener('dragover',onDragOver); void editor.destroy(); ySession.dispose(); yTree.destroy(); };
+    return () => {
+      // A viewport change can remount the same session. Finish its snapshot
+      // before destroying the Milkdown context used by the serializer.
+      if (initialized && session.dirty) { try { session.materialize(); } catch { /* session retains SaveError */ } }
+      alive = false; initialized = false;pendingNativeDrops.clear();window.removeEventListener('HybridWebViewMessageReceived',onNativeDrop); peek.current?.dispose(); handle(null);root.current?.removeEventListener('dblclick',onDoubleClick); root.current?.removeEventListener('click',onClick);root.current?.removeEventListener('paste',onPaste,true);root.current?.removeEventListener('drop',onDrop,true);root.current?.removeEventListener('dragover',onDragOver); void editor.destroy(); ySession.dispose(); };
   // A document instance owns one editor/undo history. Settings changes reopen only after flush in the parent.
   }, [session]);
   return <section className="editor-pane" aria-label="Markdown editor">
@@ -200,10 +219,10 @@ export function Editor({session, settings, handle, upload, imageUrl, pasteImage,
         active.editor.action(ctx=>{const view=ctx.get(editorViewCtx),block=blockKey.getState(view.state)?.live.filter(b=>b.path.length===1)[peekIndex.current];if(!block)return;
           const updated=new SourceDocument(session.body).replace(peekIndex.current,peekText).raw,replacement=ctx.get(parserCtx)(peekText);
           // One ordinary editor transaction retains the existing undo history.
-          session.body=updated;view.dispatch(view.state.tr.replaceWith(block.pos,block.pos+block.node.nodeSize,replacement.content));
+          view.dispatch(view.state.tr.replaceWith(block.pos,block.pos+block.node.nodeSize,replacement.content));
           session.edit(updated,sourceBlocks(blockKey.getState(view.state),updated));view.focus();
         });peek.current?.close();
       }}>Apply source edit</button>}
       <button onClick={() => peek.current?.close()}>Close peek</button></div>}
   </section>;
-}
+}, (previous, next) => previous.session === next.session && previous.settings === next.settings);
