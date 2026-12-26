@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 const image = /^\.\.\/Assets\/[a-f0-9]{64}\.(?:png|jpg|gif)$/;
+export const isAsset = (path:string) => image.test(path) && path.trim() === path;
 const route = /^\/__gitpad_images\/[a-f0-9]{32}\/$/;
 
 // Lifetime is one editor mount. URLs are resolved only for actual image
@@ -18,7 +19,7 @@ export class AssetCache {
   }
 
   resolve = (path:string):Promise<string> => {
-    if (!this.alive || !image.test(path) || path.trim() !== path) return Promise.resolve('');
+    if (!this.alive || !isAsset(path)) return Promise.resolve('');
     const cached = this.cache.get(path);
     if (cached !== undefined) {
       this.cache.delete(path);
@@ -67,6 +68,6 @@ export class AssetCache {
 }
 
 export function localImageUrl(prefix:string, path:string) {
-  if (!route.test(prefix) || prefix.trim()!==prefix || !image.test(path) || path.trim()!==path) return;
+  if (!route.test(prefix) || prefix.trim()!==prefix || !isAsset(path)) return;
   return prefix + path.slice('../Assets/'.length);
 }

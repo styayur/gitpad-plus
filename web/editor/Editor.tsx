@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { AssetCache } from './asset-cache';
+import { ImageViewport } from './image-viewport';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx, commandsCtx, parserCtx, documentSerializerCtx, markdownSourceKey } from '@milkdown/kit/core';
@@ -40,13 +41,13 @@ export const Editor = memo(function Editor({session, settings, handle, upload, i
     }
     // Crepe's stable LaTeX feature requires its optional code-block component.
     // ProseMirror remains the document editor; CodeMirror is confined to code blocks.
-    const assets = new AssetCache(imageUrl);
+    const assets = new ImageViewport(new AssetCache(imageUrl));
     const editor = new Crepe({root: root.current, defaultValue: session.body, features: {[Crepe.Feature.CodeMirror]:true, [Crepe.Feature.AI]:false, [Crepe.Feature.Toolbar]:false, [Crepe.Feature.TopBar]:false},
       featureConfigs: {[Crepe.Feature.ImageBlock]:{onUpload:upload, inlineOnUpload:upload, blockOnUpload:upload, proxyDomURL:assets.resolve}},
     });
     crepeRef.current = editor;
     void editor.editor.remove(blockquoteSchema);
-    editor.editor.use(calloutBlockquote).use(directives).use(directiveMark).use(foldNode).use(opaqueDirective).use($prose(() => identityPlugin(session.blocks))).use($prose(caretVisibilityPlugin));
+    editor.editor.use(assets.plugin).use(calloutBlockquote).use(directives).use(directiveMark).use(foldNode).use(opaqueDirective).use($prose(() => identityPlugin(session.blocks))).use($prose(caretVisibilityPlugin));
     let initialized = false;
     // Only live selections consume Yjs. Update them on every relevant
     // transition, even when Markdown snapshots are coalesced.
