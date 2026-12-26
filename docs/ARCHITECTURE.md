@@ -10,6 +10,32 @@ DocumentSession is a per-note single-writer queue. It snapshots edits, sends the
 
 Block tracking traverses nested block nodes and persists structural paths in the sidecar. Invertible identity steps participate in actual ProseMirror history so Undo/Redo restores identities without a content-keyed cache; ordinary copies allocate fresh UUIDv7 IDs. Each rendered editor session owns a distinct DOM instance. Two distinct notes can be edited in separate panes; the workspace stores the secondary note ID. Recovery explicitly archives all conflicting inputs and any open editor buffer before applying selected Markdown. Portable/browser and native evidence are recorded separately.
 
+## Input, startup and persistence
+
+Opening the vault still runs alongside WebView construction. The shell reads settings
+and workspace together and requests the active source pair before loading the
+sidebar. The first recovery snapshot reuses the constructor's scan. The explicit
+recovery action still refreshes the projection. Native traces distinguish the
+WebView, index, visible shell, restored workspace and first input-capable editor.
+These events can arrive in different orders. Opt-in request tracing records only
+queue time, execution time and byte counts. The startup collector allows shared
+writes while polling and retains failed runs.
+
+A single inline replacement reuses block ordinals and paths, patches changed
+ancestors and adjusts trailing positions using the step map. Structural operations
+retain the history step and full traversal. The reference mode of the identity
+plugin exercises the same edit sequence without the inline shortcut. Live Yjs
+positions are maintained only for linked text. The editor retains an immutable
+ProseMirror snapshot until serialization is needed for reading, remounting or
+saving. Source ranges and block identities are materialized together.
+
+An edit starts a 600 ms idle timer and a three-second deadline for starting a
+save. A slow writer, a blocked event loop or a failed write can extend the time
+to durable acknowledgement. Explicit flush drains subsequent edits too. The
+legacy documents.changed notification carries change kinds without note data.
+The calendar plugin coalesces affected dates and still accepts full invalidation
+from older hosts. Large result lists render the visible rows plus overscan.
+
 ## Local trash restoration
 
 Protocol version 1 adds two shell RPC methods, documents.trash and

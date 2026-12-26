@@ -20,7 +20,7 @@ Git reports `NotConfigured`. Remote sync, history, graphs and canvas are on the 
 
 ## Development
 
-Pinned versions: .NET SDK 11.0.100, Node.js 24.19.0 LTS, Corepack 0.34.6, pnpm 12.16.1.
+Pinned versions: .NET SDK 11.0.101, Node.js 24.19.0 LTS, Corepack 0.34.6, pnpm 12.16.1.
 
 ```bash
 # From the repository root, with the pinned tools on PATH:

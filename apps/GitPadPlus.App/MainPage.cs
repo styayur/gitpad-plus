@@ -49,6 +49,7 @@ public sealed class MainPage : ContentPage
             VaultStore vault;
             lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
             Volatile.Write(ref openedVault,vault);
+            StartupTrace.Mark("index.ready");
             StartupTrace.Mark("vault.ready");
             return vault;
         });
@@ -64,7 +65,7 @@ public sealed class MainPage : ContentPage
             MainActivity.UpdateSystemBars();
 #endif
         }
-        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Ready"){ready=true;StartupTrace.Mark("app.ready");Activate();
+        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Visible")StartupTrace.Mark("app.visible");else if(state=="Ready"){ready=true;StartupTrace.Mark("workspace.restored");StartupTrace.Mark("app.ready");Activate();
 #if WINDOWS
             appearanceReady=true;
             appearance?.Refresh();
@@ -98,11 +99,18 @@ public sealed class MainPage : ContentPage
                 MainThread.BeginInvokeOnMainThread(()=>{if(attached)showNativeCalendar?.Invoke();});
                 return;
             }
+            var queued = System.Diagnostics.Stopwatch.GetTimestamp();
             await requests.WaitAsync();
             try
             {
                 var handler = await bridge;
-                var response = await Task.Run(() => handler.Handle(message));
+                var response = await Task.Run(() =>
+                {
+                    var start = System.Diagnostics.Stopwatch.GetTimestamp();
+                    var result = handler.Handle(message);
+                    StartupTrace.Request(queued, start, message, result);
+                    return result;
+                });
                 MainThread.BeginInvokeOnMainThread(() => {if(attached)editor.SendRawMessage(response);});
             }
             finally { requests.Release(); }

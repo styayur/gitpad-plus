@@ -1,43 +1,115 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Anchor, Block, LocalState, Note, SaveRequest } from '../bridge/types';
-/** One writer queue per note. A late response never replaces the user's newer buffer. */
+
+type Snapshot = { body: string; blocks: Block[] };
+type Capture = (previous: string) => Snapshot;
+
+/** One writer per note. A capture holds an immutable editor state until a reader or writer needs Markdown. */
 export class DocumentSession {
   readonly instanceId = crypto.randomUUID();
-  body: string;
+  private snapshot: Snapshot;
+  private pending?: Capture;
   title: string;
-  blocks: Block[];
   selections: Anchor[];
   state: LocalState = 'Saved';
   error: string | null = null;
   private version = 0;
   private savedVersion = 0;
   private timer?: ReturnType<typeof setTimeout>;
+  private deadline?: ReturnType<typeof setTimeout>;
   private inFlight?: Promise<void>;
+
   constructor(public note: Note, private persist: (request: SaveRequest) => Promise<Note>, private changed: () => void) {
-    this.body = note.body; this.title = note.header.title; this.blocks = note.sidecar.blocks; this.selections = note.sidecar.selections;
+    this.snapshot = {body:note.body, blocks:note.sidecar.blocks};
+    this.title = note.header.title;
+    this.selections = note.sidecar.selections;
+  }
+
+  materialize() {
+    if (this.pending) {
+      try {
+        this.snapshot = this.pending(this.snapshot.body);
+        this.pending = undefined;
+      } catch (error) {
+        this.state = 'SaveError';
+        this.error = String(error);
+        this.changed();
+        throw error;
+      }
+    }
+    return this.snapshot;
+  }
+  get body() { return this.materialize().body; }
+  get blocks() { return this.materialize().blocks; }
+  get dirty() { return this.version !== this.savedVersion; }
+
+  defer(capture: Capture) {
+    this.pending = capture;
+    this.markDirty();
   }
   edit(body: string, blocks: Block[]) {
-    this.body = body; this.blocks = blocks; this.version++; this.state = 'Unsaved'; this.error = null; this.changed();
-    clearTimeout(this.timer);
-    this.timer = setTimeout(() => { void this.flush().catch(() => {}); }, 600);
+    this.pending = undefined;
+    this.snapshot = {body, blocks};
+    this.markDirty();
   }
-  rename(title: string) { this.title = title; this.edit(this.body, this.blocks); }
-  addSelection(anchor: Anchor) { this.selections = [...this.selections, anchor]; this.edit(this.body, this.blocks); }
+  rename(title: string) {
+    if (title === this.title) return;
+    this.title = title;
+    this.markDirty(true);
+  }
+  addSelection(anchor: Anchor) {
+    this.selections = [...this.selections, anchor];
+    this.markDirty(true);
+  }
+  private autoSave = () => { void this.flush().catch(() => {}); };
+  private markDirty(redraw = false) {
+    const notify = redraw || this.state !== 'Unsaved';
+    this.version++;
+    this.state = 'Unsaved';
+    this.error = null;
+    clearTimeout(this.timer);
+    this.timer = setTimeout(this.autoSave, 600);
+    // A busy writer drains newer edits on acknowledgement. Never start a second writer.
+    this.deadline ??= setTimeout(this.autoSave, 3000);
+    if (notify) this.changed();
+  }
+  private stopTimers() {
+    clearTimeout(this.timer);
+    clearTimeout(this.deadline);
+    this.deadline = undefined;
+  }
+
   async flush(): Promise<void> {
-    clearTimeout(this.timer);
-    if (this.inFlight) { await this.inFlight; if (this.version !== this.savedVersion) return this.flush(); return; }
-    if (this.version === this.savedVersion) return;
-    const version = this.version;
-    this.state = 'Saving'; this.changed();
-    const request: SaveRequest = {id:this.note.header.id, body:this.body, title:this.title, tags:this.note.header.tags, expectedRevision:this.note.sidecar.revision, expectedHash:this.note.sidecar.contentHash, blocks:structuredClone(this.blocks), selections:structuredClone(this.selections)};
-    this.inFlight = (async () => {
-      try { this.note = await this.persist(request); this.savedVersion = version; this.state = this.version === version ? 'Saved' : 'Unsaved'; this.error = null; }
-      catch (e) { this.state = 'SaveError'; this.error = String(e); throw e; }
+    this.stopTimers();
+    while (this.dirty) {
+      if (this.inFlight) {
+        await this.inFlight;
+        continue;
+      }
+      const version = this.version;
+      const {body, blocks} = this.materialize();
+      const request: SaveRequest = {id:this.note.header.id, body, title:this.title, tags:[...this.note.header.tags],
+        expectedRevision:this.note.sidecar.revision, expectedHash:this.note.sidecar.contentHash,
+        blocks:structuredClone(blocks), selections:structuredClone(this.selections)};
+      this.state = 'Saving';
+      this.inFlight = this.save(request, version);
+      this.changed();
+      try { await this.inFlight; }
       finally { this.inFlight = undefined; this.changed(); }
-    })();
-    await this.inFlight;
-    if (this.version !== this.savedVersion) await this.flush();
+      this.stopTimers();
+    }
   }
-  get dirty() { return this.version !== this.savedVersion; }
-  dispose() { clearTimeout(this.timer); }
+  private async save(request: SaveRequest, version: number) {
+    try {
+      this.note = await this.persist(request);
+      this.savedVersion = version;
+      this.state = this.version === version ? 'Saved' : 'Unsaved';
+      this.error = null;
+    } catch (error) {
+      this.state = 'SaveError';
+      this.error = String(error);
+      throw error;
+    }
+  }
+  dispose() { this.stopTimers(); }
 }

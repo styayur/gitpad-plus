@@ -66,6 +66,7 @@ export class PluginHost {
       setSetting: async (key: string, value: unknown) => { require('storage'); settings.set(key, structuredClone(value)); await persist(); },
       objectId: async (key: string) => { require('storage'); if(!Object.hasOwn(data.objectIds,key)){data.objectIds={...data.objectIds,[key]:v7()};await persist();}return data.objectIds[key]; },
       on: (event: string, listener: (value: unknown) => void) => {
+        if (event === 'calendar.changed') require('calendar.read');
         if (!item.enabled) throw new Error('Plugin disabled');
         const set = this.listeners.get(event) ?? new Set(); this.listeners.set(event, set);
         const safe = (value: unknown) => { try { listener(value); } catch (e) { this.fail(manifest.id, e); } };
