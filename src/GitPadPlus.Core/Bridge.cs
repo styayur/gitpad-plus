@@ -73,6 +73,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
     };
     private static T Get<T>(JsonElement value) => value.Deserialize<T>(Options) ?? throw new ArgumentException("Parameters are required.");
     private static JsonElement Element<T>(T value) => JsonSerializer.SerializeToElement(value, Options);
+    internal static RpcRequest Parse(string json) => JsonSerializer.Deserialize<RpcRequest>(json, Options) ?? throw new ArgumentException("Invalid request.");
     public string Handle(string json)
     {
         string id = "invalid";
@@ -80,7 +81,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
         try
         {
             if (json.Length > 24_000_000) throw new ArgumentException("Message exceeds limit.");
-            var request = JsonSerializer.Deserialize<RpcRequest>(json, Options) ?? throw new ArgumentException("Invalid request.");
+            var request = Parse(json);
             id = request.RequestId;
             method = request.Method;
             if (request.ProtocolVersion != Version || string.IsNullOrWhiteSpace(id) || id.Length > 100) throw new ArgumentException("Invalid protocol version or request ID.");
@@ -130,6 +131,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "app.flushed":
                 if(HasUnsavedChanges)throw new InvalidOperationException("Unsaved changes remain.");
                 StateChanged?.Invoke("Flushed");return Element(true);
+            case "documents.search":
             case "documents.list":
             case "calendar.query":
                 var query = Get<QueryParams>(parameters);

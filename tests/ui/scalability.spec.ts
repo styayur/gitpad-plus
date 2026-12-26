@@ -11,7 +11,7 @@ test('a large result list supports scrolling, resizing and replacement without c
     const send = (result:unknown) => route.fulfill({json:{result,error:null,protocolVersion:1,requestId:data.requestId}});
     if (data.method==='workspace.get') return send({tabs:[],activeId:null,sequence:0});
     if (data.method==='workspace.save') return send(data.params);
-    if (data.method==='documents.list') return send(data.params.search==='last' ? notes.slice(-1) : notes);
+    if (data.method==='documents.list' || data.method==='documents.search') return send(data.params.search==='last' ? notes.slice(-1) : notes);
     await route.continue();
   });
   await page.goto('/');
