@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { AssetCache } from './asset-cache';
 import { memo, useEffect, useRef, useState } from 'react';
 import { Crepe } from '@milkdown/crepe';
 import { editorViewCtx, commandsCtx, parserCtx, documentSerializerCtx, markdownSourceKey } from '@milkdown/kit/core';
@@ -39,8 +40,9 @@ export const Editor = memo(function Editor({session, settings, handle, upload, i
     }
     // Crepe's stable LaTeX feature requires its optional code-block component.
     // ProseMirror remains the document editor; CodeMirror is confined to code blocks.
+    const assets = new AssetCache(imageUrl);
     const editor = new Crepe({root: root.current, defaultValue: session.body, features: {[Crepe.Feature.CodeMirror]:true, [Crepe.Feature.AI]:false, [Crepe.Feature.Toolbar]:false, [Crepe.Feature.TopBar]:false},
-      featureConfigs: {[Crepe.Feature.ImageBlock]:{onUpload:upload, inlineOnUpload:upload, blockOnUpload:upload, proxyDomURL:imageUrl}},
+      featureConfigs: {[Crepe.Feature.ImageBlock]:{onUpload:upload, inlineOnUpload:upload, blockOnUpload:upload, proxyDomURL:assets.resolve}},
     });
     crepeRef.current = editor;
     void editor.editor.remove(blockquoteSchema);
@@ -206,7 +208,7 @@ export const Editor = memo(function Editor({session, settings, handle, upload, i
       // A viewport change can remount the same session. Finish its snapshot
       // before destroying the Milkdown context used by the serializer.
       if (initialized && session.dirty) { try { session.materialize(); } catch { /* session retains SaveError */ } }
-      alive = false; initialized = false;pendingNativeDrops.clear();window.removeEventListener('HybridWebViewMessageReceived',onNativeDrop); peek.current?.dispose(); handle(null);root.current?.removeEventListener('dblclick',onDoubleClick); root.current?.removeEventListener('click',onClick);root.current?.removeEventListener('paste',onPaste,true);root.current?.removeEventListener('drop',onDrop,true);root.current?.removeEventListener('dragover',onDragOver); void editor.destroy(); ySession.dispose(); };
+      alive = false; initialized = false;assets.dispose();pendingNativeDrops.clear();window.removeEventListener('HybridWebViewMessageReceived',onNativeDrop); peek.current?.dispose(); handle(null);root.current?.removeEventListener('dblclick',onDoubleClick); root.current?.removeEventListener('click',onClick);root.current?.removeEventListener('paste',onPaste,true);root.current?.removeEventListener('drop',onDrop,true);root.current?.removeEventListener('dragover',onDragOver); void editor.destroy(); ySession.dispose(); };
   // A document instance owns one editor/undo history. Settings changes reopen only after flush in the parent.
   }, [session]);
   return <section className="editor-pane" aria-label="Markdown editor">

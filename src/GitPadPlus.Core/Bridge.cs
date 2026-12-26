@@ -62,6 +62,7 @@ public partial class ProtocolJson : JsonSerializerContext;
 public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=null,Func<byte[]>? clipboardImage=null,Func<string,NativePickedFile?>? pickFile=null,Func<string,byte[],string?>? saveMarkdown=null)
 {
     public const int Version = 1;
+    public string? ImagePrefix { private get; init; }
     public bool HasUnsavedChanges { get; private set; }
     public event Action<string>? StateChanged;
     private readonly HashSet<string> activePlugins = [];
@@ -177,11 +178,10 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "media.importClipboard":
                 if(clipboardImage is null)throw new InvalidOperationException("Native clipboard unavailable.");
                 return Element(store.ImportImage("clipboard",clipboardImage()));
+            case "media.prefix": return Element(ImagePrefix ?? "");
             case "media.read":
                 var relative = Get<ImagePathParams>(parameters).Path;
-                if (!System.Text.RegularExpressions.Regex.IsMatch(relative, @"^\.\./Assets/[a-f0-9]{64}\.(png|jpg|gif)$")) throw new UnauthorizedAccessException();
-                var extension = System.IO.Path.GetExtension(relative);
-                return Element("data:image/" + (extension == ".jpg" ? "jpeg" : extension.TrimStart('.')) + ";base64," + Convert.ToBase64String(File.ReadAllBytes(store.Safe("Assets", System.IO.Path.GetFileName(relative)))));
+                return Element("data:" + VaultStore.ImageType(relative) + ";base64," + Convert.ToBase64String(store.ReadImage(relative)));
             case "app.previewClear": return Element(store.PreviewClear(HasUnsavedChanges));
             case "app.clearLocalData":
                 store.Clear(Get<ClearParams>(parameters).Confirmation, HasUnsavedChanges);
