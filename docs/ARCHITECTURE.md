@@ -92,3 +92,48 @@ and verify both pairs and search. The output includes elapsed time, commit
 samples, process memory, cumulative CPU and GC counts. Only completed.json
 marks the end of the requested duration. The probe exercises Core and has
 no device lifecycle coverage.
+
+## Background verification and external edits
+
+The native shell starts a watcher after workspace restoration. It coalesces
+Journal, sidecar and head notifications by UUID. A rename invalidates both
+names. The queue holds at most 2,048 UUIDs. Overflow, watcher errors, process
+startup and return to foreground schedule a full source check. A periodic
+check compensates for missed notifications. Platforms without a watcher
+report polling explicitly. Search and calendar may still reflect the last
+completed projection during a check. The UI indicates incomplete verification.
+
+The monitor keeps a set of IDs and checks at most eight pairs under the vault
+gate at a time. It compares the validated header and text to SQLite, including
+when length and mtime match. A deleted Markdown file removes its projection.
+Invalid pairs remain on disk for explicit recovery. Independent source writes
+are never imported over an open editor. A subsequent save still checks revision,
+content and the recorded pair head.
+
+The native shell uses OpenMonitored. When the Journal has more than 512
+Markdown files, it verifies the saved workspace first (at most 100 tabs and
+their pane IDs). Other results can be missing or stale until the background
+check completes. The UI displays this condition from the first render. The
+index.open trace denotes access to the initial projection. index.ready follows
+a completed background check. Neither event replaces editor.ready, which
+requires a working input surface. Each new process checks again, including
+after an interrupted import. An incompatible FTS mapping still forces an
+immediate rebuild. Explicit refresh, recovery and command-line store opens
+keep their synchronous semantics.
+
+Confirmed clear releases all directory watches under the vault lock before
+moving the managed tree. Monitoring can reconnect only after that lock is
+released. This also permits renaming directories on Windows.
+
+## Repeated reads and workspace entry
+
+A vault retains at most eight recent parsed documents. The combined limit is
+4,194,304 UTF-16 units of original Markdown and sidecar text. Parsed objects
+and managed heap overhead are additional. Every open revalidates the paths,
+reads both sources, hashes them and checks the current head before reusing a
+parse. Returned arrays are isolated from cached values. Index scans bypass
+the cache. Save, delete and confirmed clear evict retained data. This cache
+does not hold editor views, dirty buffers, image decoders or live Yjs state.
+
+The workspace can parse a local note link before loading the editor. The
+selection tracker and Yjs stay in the lazy editor dependency graph.

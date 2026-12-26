@@ -171,7 +171,9 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "workspace.save": return Element(store.SetWorkspace(Get<WorkspaceState>(parameters)));
             case "git.status": return Element(new GitStatus());
             case "recovery.snapshot": return Element(store.StartupIssues());
-            case "recovery.list": store.RefreshIndex(verifyContents: true); return Element(store.RecoveryIssues.ToArray());
+            case "recovery.list": store.RefreshIndex(verifyContents: true); return Element(store.CurrentIssues());
+            case "recovery.current": return Element(store.CurrentIssues());
+            case "index.check": StateChanged?.Invoke("CheckIndex"); return Element(true);
             case "recovery.inspect": return Element(store.InspectRecovery(Get<IdParams>(parameters).Id));
             case "recovery.reconcile": return Element(store.Reconcile(Get<ReconcileRequest>(parameters)));
             case "media.import":
