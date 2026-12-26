@@ -92,3 +92,20 @@ and verify both pairs and search. The output includes elapsed time, commit
 samples, process memory, cumulative CPU and GC counts. Only completed.json
 marks the end of the requested duration. The probe exercises Core and has
 no device lifecycle coverage.
+
+## Background verification and external edits
+
+The native shell starts a watcher after workspace restoration. It coalesces
+Journal, sidecar and head notifications by UUID. A rename invalidates both
+names. The queue holds at most 2,048 UUIDs. Overflow, watcher errors, process
+startup and return to foreground schedule a full source check. A periodic
+check compensates for missed notifications. Platforms without a watcher
+report polling explicitly. Search and calendar may still reflect the last
+completed projection during a check. The UI indicates incomplete verification.
+
+The monitor keeps a set of IDs and checks at most eight pairs under the vault
+gate at a time. It compares the validated header and text to SQLite, including
+when length and mtime match. A deleted Markdown file removes its projection.
+Invalid pairs remain on disk for explicit recovery. Independent source writes
+are never imported over an open editor. A subsequent save still checks revision,
+content and the recorded pair head.

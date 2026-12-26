@@ -89,6 +89,7 @@ function App() {
     }catch{/* Other native messages are handled by their own listeners. */}};
     window.addEventListener('HybridWebViewMessageReceived',appearance);return()=>window.removeEventListener('HybridWebViewMessageReceived',appearance);
   },[]);
+  const [indexStatus,setIndexStatus]=useState('');
   const currentSearch = useRef(search);
   currentSearch.current = search;
   const pendingQuery = useRef<AbortController | null>(null);
@@ -250,10 +251,25 @@ function App() {
     })().catch(error);
     const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void flush().catch(error);}};
     const before=(event:BeforeUnloadEvent)=>{if(sessionRef.current?.dirty||secondaryRef.current?.dirty){event.preventDefault();}};
-    const visible=()=>{if(document.visibilityState==='hidden')void flush().catch(error);};
+    const visible=()=>{
+      if (document.visibilityState==='hidden') void flush().catch(error);
+      else if (window.HybridWebView) void rpc.call('index.check').catch(error);
+    };
     const reopen=()=>{const current=sessionRef.current;if(current)void open(current.note.header.id);};
     const navigate=(event:Event)=>{void navigateLink((event as CustomEvent<string>).detail);};
-    const native=(event:Event)=>{try{const message=JSON.parse((event as CustomEvent<{message:string}>).detail.message);if(message.type==='native-date'){setDate(message.date);setMonth(new Date(Number(message.date.slice(0,4)),Number(message.date.slice(5,7))-1,1));};if(message.type==='navigate')void navigateLink(message.uri);if(message.type==='flush')void flush().then(()=>rpc.call('app.flushed')).catch(error);}catch{/* RPC responses handled by transport. */}};
+    const native=(event:Event)=>{try{const message=JSON.parse((event as CustomEvent<{message:string}>).detail.message);
+      if(message.type==='index-state'){
+        const progress = message.total ? ' '+message.count+'/'+message.total : '';
+        setIndexStatus(message.state==='ready' ? '' : message.state==='checking'
+          ? 'Verifying index'+progress+' · results may change'
+          : message.state==='polling' ? 'Periodic checks · results may be stale' : 'Index incomplete · check recovery');
+        if(message.changed){
+          void refresh().catch(error);
+          void rpc.call<typeof issues>('recovery.current').then(setIssues).catch(error);
+          publishChange(['index']);
+        }
+      }
+      if(message.type==='native-date'){setDate(message.date);setMonth(new Date(Number(message.date.slice(0,4)),Number(message.date.slice(5,7))-1,1));};if(message.type==='navigate')void navigateLink(message.uri);if(message.type==='flush')void flush().then(()=>rpc.call('app.flushed')).catch(error);}catch{/* RPC responses handled by transport. */}};
     window.addEventListener('keydown',key);window.addEventListener('beforeunload',before);document.addEventListener('visibilitychange',visible);window.addEventListener('gitpad-reopen',reopen);window.addEventListener('gitpad-navigate',navigate);window.addEventListener('HybridWebViewMessageReceived',native);
     return()=>{alive=false;cancelAnimationFrame(frame);pendingQuery.current?.abort();window.removeEventListener('keydown',key);window.removeEventListener('beforeunload',before);document.removeEventListener('visibilitychange',visible);window.removeEventListener('gitpad-reopen',reopen);window.removeEventListener('gitpad-navigate',navigate);window.removeEventListener('HybridWebViewMessageReceived',native);void host.dispose();sessionRef.current?.dispose();secondaryRef.current?.dispose();};
   },[]);
@@ -426,6 +442,7 @@ function App() {
   </>}
     {undoId&&<div className="trash-snackbar" role="status">Moved to trash<button onClick={()=>void restore(undoId)}>Undo</button></div>}
     {trash&&<Modal label="Trash" onClose={()=>{setTrash(null);setTrashError('');}}><h2>Trash</h2>{trashError&&<p role="alert" className="dialog-error">{trashError}</p>}{trash.length===0?<p>Trash is empty.</p>:trash.map(note=><div key={note.id} className="trash-entry"><strong>{note.title||'Untitled'}</strong><time dateTime={note.date}>{note.date}</time><button onClick={()=>void restore(note.id)}>Restore {note.title||'Untitled'}</button></div>)}<button onClick={()=>{setTrash(null);setTrashError('');}}>Close trash</button></Modal>}
+    {indexStatus&&!message&&<div className="message" role="status">{indexStatus}</div>}
     {message&&<div className="message" role="alert">{message}<button aria-label="Dismiss message" onClick={()=>setMessage('')}>×</button></div>}
     {repairSelection&&<section aria-label="Selection link repair"><p>Original quote: {session?.selections.find(a=>a.id===repairSelection)?.exact}. If the location needs repair, select the intended text in one paragraph and explicitly rebind this link.</p><button onMouseDown={e=>e.preventDefault()} onClick={()=>void(async()=>{try{if(!editor.current?.repairSelection(repairSelection))throw new Error('Select replacement text in one paragraph first');await flush();setRepairSelection(null);setMessage('Selection link repaired.');}catch(e){error(e);}})()}>Rebind link to selected text</button><button onClick={()=>setRepairSelection(null)}>Close repair</button></section>}
     {!isMobile&&issues.length>0&&<section aria-label="Recovery issues"><h2>Recovery</h2>{issues.map((issue,index)=><p key={index}>{issue.code} {issue.documentId}{issue.documentId&&<button onClick={()=>void rpc.call<Recovery>('recovery.inspect',{id:issue.documentId}).then(value=>{setRecovery(value);setRecoveryText(value.versions[0].markdown);}).catch(error)}>Compare retained versions</button>}</p>)}</section>}
