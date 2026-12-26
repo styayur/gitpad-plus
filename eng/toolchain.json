@@ -3,8 +3,8 @@
   "supportedDotnetMajor": 11,
   "supportedMauiMajor": 11,
   "nativeRuntimePins": {
-    "windowsRuntimeVersion": "11.0.0",
-    "androidRuntimeVersion": "11.0.0",
+    "windowsRuntimeVersion": "11.0.1",
+    "androidRuntimeVersion": "11.0.1",
     "androidRuntimeGlueVersion": "37.2.31",
     "windowsSdkReferenceVersion": "10.0.19041.87"
   }
