@@ -90,6 +90,20 @@ function App() {
     window.addEventListener('HybridWebViewMessageReceived',appearance);return()=>window.removeEventListener('HybridWebViewMessageReceived',appearance);
   },[]);
   const [indexStatus,setIndexStatus]=useState(!import.meta.env.DEV && window.HybridWebView ? 'Verifying index · results may change' : '');
+  const [composition,setComposition]=useState<string|null>(null);
+  const [displayedQuery,setDisplayedQuery]=useState('');
+  const searchPending=composition!==null||displayedQuery!==search;
+  const searchInput=<label className="search"><Icon name="search"/><input
+    type="search" aria-label="Search notes" placeholder="Search your notes"
+    aria-busy={searchPending} value={composition??search}
+    onCompositionStart={e=>setComposition(e.currentTarget.value)}
+    onCompositionEnd={e=>{setComposition(null);setSearch(e.currentTarget.value);}}
+    onBlur={()=>setComposition(null)}
+    onChange={e=>composition===null?setSearch(e.target.value):setComposition(e.target.value)}
+  /></label>;
+  const searchNotice=searchPending&&<p className="empty-notes" aria-live="polite">
+    {composition!==null?'Finish composing to search':'Updating results…'}
+  </p>;
   const currentSearch = useRef(search);
   currentSearch.current = search;
   const pendingQuery = useRef<AbortController | null>(null);
@@ -102,6 +116,7 @@ function App() {
     try {
       const result = await rpc.call<Summary[]>(term?'documents.search':'documents.list',{search:term || null},query.signal,60_000);
       if (current !== loadGeneration.current || (!restoring && term !== currentSearch.current)) return;
+      setDisplayedQuery(term);
       setNotes(result);
       const byId = new Map(result.map(note => [note.id,note]));
       setTabs(before => before.reduce((list,tab) => {
@@ -206,13 +221,13 @@ function App() {
   }
   const lastQuery = useRef('');
   useEffect(()=>{
-    if (!workspaceRestored || lastQuery.current === search) return;
+    if (!workspaceRestored || composition!==null || lastQuery.current === search) return;
     const timer = setTimeout(()=>{
       lastQuery.current=search;
       void refresh().catch(error);
-    }, search ? 100 : 0);
+    }, search ? 24 : 0);
     return () => clearTimeout(timer);
-  },[search,workspaceRestored]);
+  },[search,workspaceRestored,composition]);
   useEffect(()=>{
     let alive = true;
     const frame = requestAnimationFrame(()=>requestAnimationFrame(()=>{
@@ -371,7 +386,7 @@ function App() {
     <header className="mobile-top">
       {mobileView==='calendar'&&<><strong>Journal</strong><button className="text-button push" onClick={today}>Today</button></>}
       {mobileView==='day'&&<><button className="text-button" onClick={()=>setMobileView('calendar')}>‹ Month</button><strong className="push">{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric',weekday:'short'})}</strong></>}
-      {mobileView==='search'&&<><strong>Search</strong>{search&&<button className="text-button push" onClick={()=>setSearch('')}>Clear</button>}</>}
+      {mobileView==='search'&&<><strong>Search</strong>{search&&<button className="text-button push" onClick={()=>{setComposition(null);setSearch('');}}>Clear</button>}</>}
       {mobileView==='more'&&<strong>More</strong>}
       {mobileView==='write'&&<>
         {secondary&&<div className="pane-switch" role="group" aria-label="Open documents"><button aria-pressed={mobilePane==='primary'} aria-label="First document" onClick={()=>setMobilePane('primary')}>A</button><button aria-pressed={mobilePane==='secondary'} aria-label="Second document" onClick={()=>setMobilePane('secondary')}>B</button></div>}
@@ -395,9 +410,9 @@ function App() {
         {visibleNotes.length===0&&<p className="empty-notes">No notes for this day yet.</p>}
       </div>}
       {mobileView==='search'&&<div className="mobile-page search-page">
-        <label className="search"><Icon name="search"/><input type="search" aria-label="Search notes" placeholder="Search your notes" value={search} onChange={e=>setSearch(e.target.value)}/></label>
+        {searchInput}{searchNotice}
         {renderNotes(notes)}
-        {notes.length===0&&<p className="empty-notes">{search?'No notes match this search.':'No notes yet.'}</p>}
+        {!searchPending&&notes.length===0&&<p className="empty-notes">{search?'No notes match this search.':'No notes yet.'}</p>}
       </div>}
       {mobileView==='more'&&<div className="mobile-page more-page">
         <section><h2>Writing</h2><button onClick={()=>setShowSettings(true)}>Settings, plugins and appearance</button></section>
@@ -432,7 +447,7 @@ function App() {
     <div className="workspace" data-calendar-open={calendarOpen} inert={recovery||recyclingNote?true:undefined}><aside aria-label="Calendar navigation"><div className="navigation-caption"><span>Journal</span><button className="text-button" onClick={today}>Today</button></div><div className="month"><h2>{month.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</h2><div><button className="icon-button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}>‹</button><button className="icon-button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}>›</button></div></div>
       {calendarGrid}
       {!import.meta.env.DEV&&<button className="native-date-button" onClick={()=>window.HybridWebView?.SendRawMessage('{"type":"show-native-calendar"}')}>Open date picker</button>}
-      <div className="day-heading"><div><span className="section-caption">{search?'Search results':'Notes for'}</span><h3><time dateTime={date}>{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric',weekday:'short'})}</time></h3></div><button className="new-note" title="New note" aria-label="New note" disabled={!workspaceRestored} onClick={()=>void create()}><Icon name="plus"/></button></div><label className="search"><Icon name="search"/><input type="search" aria-label="Search notes" placeholder="Search your notes" value={search} onChange={e=>setSearch(e.target.value)}/></label>{renderNotes(visibleNotes)}{visibleNotes.length===0&&<p className="empty-notes">{search?'No notes match this search.':'No notes for this day yet.'}</p>}
+      <div className="day-heading"><div><span className="section-caption">{search?'Search results':'Notes for'}</span><h3><time dateTime={date}>{selectedDate.toLocaleDateString(undefined,{month:'short',day:'numeric',weekday:'short'})}</time></h3></div><button className="new-note" title="New note" aria-label="New note" disabled={!workspaceRestored} onClick={()=>void create()}><Icon name="plus"/></button></div>{searchInput}{searchNotice}{renderNotes(visibleNotes)}{!searchPending&&visibleNotes.length===0&&<p className="empty-notes">{search?'No notes match this search.':'No notes for this day yet.'}</p>}
     </aside><main onFocusCapture={event=>{const target=event.target as HTMLElement;if(target.closest('.editor-pane'))activePane.current=target.closest('.secondary-pane')?'secondary':'primary';}} id="writing-workspace" aria-label="Writing workspace" tabIndex={secondary?0:-1}>{tabsBar}
       {session?<section className="primary-pane" aria-label="First document pane"><div className="note-heading"><div className="page-title"><time dateTime={session.note.header.date}>{new Date(session.note.header.date+'T12:00:00').toLocaleDateString(undefined,{weekday:'long',month:'long',day:'numeric',year:'numeric'})}</time><input aria-label="Note title" value={session.title} onChange={e=>session.rename(e.target.value)}/></div><div className="page-actions"><button className="icon-button" aria-label="Save" title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>{canSaveMarkdown&&<button disabled={exporting} onClick={()=>void saveMarkdownAs()}>Save As</button>}<button className="mobile-optional icon-button" aria-label="Image" title="Insert image" onClick={()=>editor.current?.command('image')}><Icon name="image"/></button><NoteActions><label>Open beside<BesideOptions notes={notes} active={session?.note.header.id} label="Open beside in menu" placeholder="Choose a note…" open={beside}/></label><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><button onClick={()=>editor.current?.command('peek')}>Source peek</button><button onClick={()=>editor.current?.command('pasteImage')}>Paste image</button><button onClick={()=>void recycle(session.note.header.id)}>Move to trash</button></NoteActions></div></div>
       {desktopToolbar}
