@@ -127,3 +127,27 @@ test('a failed restore explains its cause inside the active trash dialog',async(
   expect((await call(request,'documents.trash')).map((item:{id:string})=>item.id)).toContain(note.header.id);
   await page.screenshot({path:'artifacts/ui-v11-trash-restore-error-320.png'});
 });
+
+test('a native deep link offers its freshly created note on the mobile day page',async({page,request})=>{
+  await page.setViewportSize({width:393,height:708});
+  const date=fixtureDate();
+  await call(request,'documents.create',{date,title:'Other'});
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const note=await call(request,'documents.create',{date,title:'Native trash'});
+  const navigate=()=>page.evaluate(id=>window.dispatchEvent(new CustomEvent('gitpad-navigate',{detail:'gitpadplus://note/'+id})),note.header.id);
+  await navigate();
+  const editor=page.locator('.mobile-editor-slot:not([hidden]) .ProseMirror');
+  await expect(editor).toBeVisible();
+  await editor.fill('Kept on native activation 中文');
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  await expect(page.locator('.mobile-save-state')).toHaveAttribute('data-state','Saved');
+  await navigate();
+  await expect(editor).toContainText('Kept on native activation 中文');
+  await page.getByRole('button',{name:'Calendar',exact:true}).click();
+  await page.getByRole('button',{name:'Notes',exact:true}).click();
+  const row=page.locator('.open-note').filter({hasText:'Native trash'});
+  await expect(row).toHaveCount(1);
+  await expect(row.locator('small span')).toHaveText(note.header.id.slice(-6));
+  await expect(page.locator('.open-note')).toHaveCount(2);
+});
