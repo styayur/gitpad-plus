@@ -42,7 +42,11 @@ jobs:
           dotnet "$bench" --fixture "$RUNNER_TEMP/anchor-seed" anchors
           dotnet "$bench" --verify-fixture "$RUNNER_TEMP/anchor-seed" anchors
           dotnet "$bench" --foundation "$RUNNER_TEMP/sample" 100 5
-          mkdir -p artifacts/performance
+          dotnet "$bench" --catalog "$RUNNER_TEMP/catalog" "$RUNNER_TEMP/sample" 5
+          dotnet "$bench" --faults "$RUNNER_TEMP/terminated"
+          mkdir -p artifacts/performance/catalog
+          cp "$RUNNER_TEMP/catalog/"{environment.json,raw.jsonl,summary.json} artifacts/performance/catalog/
+          cp "$RUNNER_TEMP/terminated/process-exits.jsonl" artifacts/performance/
           cp "$RUNNER_TEMP/sample/"{fixture.json,environment.json,raw.jsonl,summary.json} artifacts/performance/
       - name: Browser integration with real file storage
         run: |
