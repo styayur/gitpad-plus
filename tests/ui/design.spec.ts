@@ -256,3 +256,22 @@ test('mobile swipe reveals trash while vertical movement and short drags preserv
   await row.locator('.recycle-note').click();
   await expect(row).toHaveCount(0);
 });
+
+test('verifying a large index keeps mobile journal controls reachable',async({page})=>{
+  await page.setViewportSize({width:320,height:640});
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const sendIndex = (state:string)=>page.evaluate(state=>window.dispatchEvent(
+    new CustomEvent('HybridWebViewMessageReceived',{detail:{message:JSON.stringify({
+      type:'index-state',state,count:512,total:100000,changed:false
+    })}})),state);
+  await sendIndex('checking');
+  await expect(page.getByRole('status').filter({hasText:'Verifying index'})).toContainText('512/100000');
+  await page.getByRole('button',{name:'Notes',exact:true}).click();
+  await expect(page.getByRole('button',{name:'‹ Month'})).toBeVisible();
+  await page.getByRole('button',{name:'More',exact:true}).click();
+  await expect(page.getByRole('button',{name:'Settings, plugins and appearance',exact:true})).toBeVisible();
+  await sendIndex('ready');
+  await expect(page.getByText(/Verifying index/)).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight)).toBe(true);
+});
