@@ -3,7 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { useEffect, useMemo, useRef, useState, lazy, Suspense } from 'react';
 import { RpcClient, NativeTransport } from '../bridge/client';
 import { HttpTransport } from '../bridge/http';
-import { changes, indexByDate, updateSummary, type Change } from './changes';
+import { changes, includeLinkedSummary, indexByDate, updateSummary, type Change } from './changes';
 import type { Note, Summary, Settings } from '../bridge/types';
 import { localImageUrl } from '../editor/asset-cache';
 import { DocumentSession } from '../editor/session';
@@ -303,6 +303,10 @@ function App() {
   async function navigateLink(value:string){
     try{
       const target=parseLink(value);await open(target.id);const current=sessionRef.current;if(current?.note.header.id!==target.id)return;
+      const {id,title,date,tags}=current.note.header;
+      if(currentSearch.current)void refresh().catch(error);
+      else setNotes(list=>includeLinkedSummary(list,{id,title,date,tags}));
+      host.emit('calendar.changed',date);
       if(target.block&&!current.blocks.some(b=>!b.deleted&&(b.id===target.block||b.aliases?.includes(target.block!))))throw new Error('Block deleted or unavailable; repair required');
       if(target.selection)setRepairSelection(target.selection);
       if(target.block||target.selection){pendingNavigation.current=target;setMessage('Locating link…');}
