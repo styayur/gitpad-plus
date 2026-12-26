@@ -128,7 +128,7 @@ internal static class Foundation
 
     public static bool TryRun(string[] args)
     {
-        if (args.Length == 0 || args[0] is not ("--foundation" or "--fixture" or "--verify-fixture")) return false;
+        if (args.Length == 0 || args[0] is not ("--foundation" or "--fixture" or "--catalog" or "--verify-fixture")) return false;
 #if DEBUG
         throw new InvalidOperationException("Run Foundation measurements with -c Release.");
 #else
@@ -138,18 +138,36 @@ internal static class Foundation
         string scenario = args[2];
         int iterations = args.Length == 4 ? int.Parse(args[3]) : 21;
         if (iterations is < 1 or > 10000) throw new ArgumentOutOfRangeException(nameof(iterations));
+        if (args[0] == "--catalog")
+        {
+            if (Directory.Exists(directory)) throw new IOException("Use a fresh output directory.");
+            var source = Path.GetFullPath(args[2]);
+            using var run = JsonDocument.Parse(File.ReadAllText(Path.Combine(source, "summary.json")));
+            var info = run.RootElement.GetProperty("environment");
+            scenario = info.GetProperty("scenario").GetString() ?? "";
+            if (info.GetProperty("Format").GetString() != Format || info.GetProperty("Seed").GetInt32() != Seed ||
+                scenario is not ("1" or "100" or "1000" or "10000" or "100000") ||
+                !run.RootElement.GetProperty("milliseconds").TryGetProperty("rebuild", out _))
+                throw new InvalidDataException("Expected a completed numerical Foundation run.");
+            var vault = Path.Combine(source, "Vault");
+            if (!File.Exists(Path.Combine(vault, ".gitpad-owned")) || !File.Exists(Path.Combine(vault, ".gitpad", "index.sqlite")))
+                throw new InvalidDataException("Missing completed benchmark vault.");
+            Directory.CreateDirectory(directory);
+            Measure(directory, vault, scenario, iterations, catalog: true);
+            return true;
+        }
         var root = Materialize(directory, scenario, args[0] == "--verify-fixture");
         if (args[0] == "--foundation") Measure(directory, root, scenario, iterations);
         return true;
 #endif
     }
 
-    private static void Measure(string directory, string root, string scenario, int iterations)
+    private static void Measure(string directory, string root, string scenario, int iterations, bool catalog = false)
     {
         int count = Count(scenario);
         var environment = new
         {
-            Format, Seed, scenario, count, iterations, scope = "Core Release (no WebView or MAUI)",
+            Format, Seed, scenario, count, iterations, catalog, scope = "Core Release (no WebView or MAUI)",
             os = RuntimeInformation.OSDescription, runtime = RuntimeInformation.FrameworkDescription,
             arch = RuntimeInformation.ProcessArchitecture.ToString(), cores = Environment.ProcessorCount,
             source = typeof(VaultStore).Assembly.ManifestModule.ModuleVersionId,
@@ -176,8 +194,46 @@ internal static class Foundation
             return result;
         }
         Console.WriteLine("Opening fixture and indexing source pairs");
-        var store = Time("initialIndex", () => new VaultStore(root));
+        var store = Time(catalog ? "catalogReopen" : "initialIndex", () => new VaultStore(root));
         if (store.List().Length != count || store.RecoveryIssues.Count != 0) throw new InvalidDataException("Index lost notes.");
+        if (catalog)
+        {
+            var expected = Enumerable.Range(0, count).Select(i => Id(i)).ToHashSet();
+            NoteCursor? after = null;
+            while (true)
+            {
+                var page = Time("page", () => store.Page(new PageQuery(500, After: after)));
+                if (page.Length == 0) break;
+                foreach (var note in page)
+                {
+                    if (!expected.Remove(note.Id) || (after is not null &&
+                        (string.CompareOrdinal(note.Date, after.Date) > 0 || (note.Date == after.Date && note.Id.CompareTo(after.Id) <= 0))))
+                        throw new InvalidDataException("Unexpected cursor result.");
+                    after = new(note.Date, note.Id);
+                }
+            }
+            if (expected.Count != 0) throw new InvalidDataException("Incomplete traversal.");
+            var hot = Math.Min(count, 8);
+            for (int i = 0; i < iterations; i++)
+            {
+                var month = Time("month", () => store.Month("2026-01"));
+                if (month.Sum(day => day.Count) != count / 365 * 31 + Math.Min(31, count % 365))
+                    throw new InvalidDataException("Calendar aggregation mismatch.");
+                foreach (var (metric, term) in new[] { ("zh", "中文"), ("ja", "日本語"), ("ko", "한국어") })
+                {
+                    var matches = Time(metric, () => store.Page(new PageQuery(50, Search: term)));
+                    if (matches.Length != Math.Min(50, count)) throw new InvalidDataException("Missing CJK matches.");
+                }
+                for (int j = 0; j < hot; j++)
+                {
+                    var note = Time(i == 0 ? "firstLoad" : "repeatLoad", () => store.Load(Id(j)));
+                    if (note.Header.Id != Id(j) || !note.Body.Contains($"token{j} ", StringComparison.Ordinal))
+                        throw new InvalidDataException("Wrong document.");
+                }
+            }
+            WriteSummary();
+            return;
+        }
         var bridge = new Bridge(store);
         string request = JsonSerializer.Serialize(new { protocolVersion = 1, requestId = "bench", method = "documents.list", @params = new { date = "2026-01-01" } });
         var connectionString = new SqliteConnectionStringBuilder { DataSource = store.Safe(".gitpad", "index.sqlite"), Pooling = false }.ToString();
@@ -213,14 +269,18 @@ internal static class Foundation
         }
         Time("rebuild", () => { store.RebuildIndex(); return true; });
         if (store.List().Length != count || store.RecoveryIssues.Count != 0) throw new InvalidDataException("Rebuild lost notes.");
-        var summary = samples.ToDictionary(pair => pair.Key, pair =>
+        WriteSummary();
+        void WriteSummary()
         {
-            double[] sorted = [.. pair.Value.Order()];
-            double Percentile(double p) => sorted[(int)Math.Ceiling(p * sorted.Length) - 1];
-            return new { n = sorted.Length, p50 = Percentile(.50), p95 = Percentile(.95), p99 = Percentile(.99), max = sorted[^1] };
-        });
-        var report = JsonSerializer.Serialize(new { environment, milliseconds = summary, indexBytes = new FileInfo(store.Safe(".gitpad", "index.sqlite")).Length }, Json);
-        File.WriteAllText(Path.Combine(directory, "summary.json"), report);
-        Console.WriteLine(report);
+            var summary = samples.ToDictionary(pair => pair.Key, pair =>
+            {
+                double[] sorted = [.. pair.Value.Order()];
+                double Percentile(double p) => sorted[(int)Math.Ceiling(p * sorted.Length) - 1];
+                return new { n = sorted.Length, p50 = Percentile(.50), p95 = Percentile(.95), p99 = Percentile(.99), max = sorted[^1] };
+            });
+            var report = JsonSerializer.Serialize(new { environment, milliseconds = summary, indexBytes = new FileInfo(store.Safe(".gitpad", "index.sqlite")).Length }, Json);
+            File.WriteAllText(Path.Combine(directory, "summary.json"), report);
+            Console.WriteLine(report);
+        }
     }
 }

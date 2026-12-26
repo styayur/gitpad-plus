@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run against built assets in Chromium. A test-only shim forwards the native
 // envelope to the Release DevHost, never to a user's application or vault.
+import {writerTabs} from './writer-tabs.mjs';
+import {exerciseWriters} from './exercise-writers.mjs';
+import { distribution, measureInput } from './input-probe.mjs';
 import { chromium } from '@playwright/test';
 import { spawn, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:net';
-import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync, readdirSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, appendFileSync } from 'node:fs';
 import { platform, release, cpus, totalmem } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -14,6 +17,10 @@ const [directory, scenario, repetitions = '31', bundle = 'web-dist',
   host = 'apps/GitPadPlus.DevHost/bin/Release/net11.0/GitPadPlus.DevHost.dll',
   generator = 'tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll'] = process.argv.slice(2);
 const count = Number(repetitions);
+const seconds = Number(process.argv[8]??0);
+const tabs=process.argv[9]==='tabs';
+if((tabs&&!seconds)||(process.argv[9]&&!tabs))throw Error('Use tabs only with a dual-writer duration');
+if(!Number.isInteger(seconds)||seconds<0||seconds>604800||(seconds&&scenario!=='dual'))throw Error('Soak requires dual and 1..604800 seconds');
 if (!directory || existsSync(directory) || !Number.isInteger(count) || count < 1 || count > 10000)
   throw Error('Expected a new directory, scenario and optional positive sample count, bundle, host and generator paths');
 const out = resolve(directory);
@@ -33,12 +40,7 @@ const child = spawn('dotnet', [host, '--urls', origin], {
 });
 let browser;
 const record = value => appendFileSync(join(out, 'samples.jsonl'), JSON.stringify(value)+'\n');
-const distribution = values => {
-  const sorted = [...values].sort((a,b)=>a-b);
-  const q = fraction => sorted[Math.ceil(fraction*sorted.length)-1];
-  return {n:values.length, p50:q(.5), p95:q(.95), p99:q(.99), max:q(1)};
-};
-const stats = {}, latency = [];
+const stats = {};
 try {
   for (let i=0;i<1200;i++) {
     if (child.exitCode!==null) throw Error('Release DevHost exited during setup');
@@ -46,17 +48,18 @@ try {
     await sleep(100);
   }
   if (!(await fetch(origin+'/health')).ok) throw Error('Release DevHost unavailable');
-  browser = await chromium.launch();
-  const env = {scenario, count, scope:'Chromium + production bundle + Release loopback Core. Keydown to post-rAF task after DOM input, a paint proxy. Excludes hardware input and compositor presentation.',
+  browser = await chromium.launch(tabs?{channel:'chromium'}:{});
+  const env = {scenario, count, tabs, scope:'Chromium + production bundle + Release loopback Core. Keydown to post-rAF task after DOM input, a paint proxy. Excludes hardware input and compositor presentation.',
     os: [platform(), release()], cpu: cpus()[0].model, memory:totalmem(), browser:browser.version(), node:process.version,
     host:hash(host), core:hash(resolve(host,'../GitPadPlus.Core.dll')), generator:hash(generator), index:hash(join(root,'index.html')),
     timestamp:new Date().toISOString()};
   writeFileSync(join(out,'environment.json'), JSON.stringify(env,null,2));
-  const page = await browser.newPage({viewport:{width:1440,height:900}});
+  const context = await browser.newContext({viewport:{width:1440,height:900}});
+  const page = await context.newPage();
   page.setDefaultTimeout(120000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.exposeFunction('testBridge', async body => {
+  const bridge=async body => {
     const {method} = JSON.parse(body);
     const t = performance.now();
     const response = await fetch(origin+'/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body});
@@ -67,7 +70,8 @@ try {
     record({method, elapsed:performance.now()-t, sent:Buffer.byteLength(body), received:Buffer.byteLength(reply), failed});
     stats[method] = (stats[method]??0)+1;
     return reply;
-  });
+  };
+  await page.exposeFunction('testBridge',bridge);
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin!==origin) return route.abort();
@@ -83,50 +87,16 @@ try {
   const start = performance.now();
   await page.goto(origin);
   await page.waitForFunction(()=>document.documentElement.dataset.workspaceReady==='true');
-  const editors = page.locator('.ProseMirror[contenteditable=true]');
-  const panes = ['dual','disabled'].includes(scenario) ? 2 : 1;
-  await editors.nth(panes-1).waitFor({state:'visible'});
-  await page.waitForFunction(()=>document.querySelector('.local-state')?.dataset.state==='Saved' && !document.querySelector('.secondary-pane [role=status]')?.textContent.includes('Unsaved'));
-  record({workspaceAndSavedMs:performance.now()-start});
-  if (scenario==='images') await page.waitForFunction(()=>Array.from(document.images).filter(img=>img.complete && img.naturalWidth>0).length>=256);
-  const startupCalls={...stats};
-  const original = new Map(readdirSync(join(vault,'Journal')).map(f=>[f,readFileSync(join(vault,'Journal',f),'utf8')]));
-  await page.evaluate(()=>{
-    window.samples=[];
-    let down;
-    document.addEventListener('keydown',event=>{
-      if (event.key==='q') down=performance.now();
-    },true);
-    document.addEventListener('input',event=>{
-      if (!down || event.data!=='q' || !event.target.closest('.ProseMirror')) return;
-      const t = down;
-      down=0;
-      requestAnimationFrame(()=>setTimeout(()=>window.samples.push(performance.now()-t),0));
-    },true);
-  });
-  for (let i=0;i<count;i++) {
-    const editor=editors.nth(i%panes);
-    if (i<panes || panes>1) {
-      await editor.focus();
-      if (i<panes) await page.keyboard.press('Control+Home');
-    }
-    await page.keyboard.press('q');
-    await page.waitForFunction(i=>window.samples.length>i,i);
-    const ms = await page.evaluate(i=>window.samples[i],i);
-    latency.push(ms);
-    record({iteration:i,pane:i%panes,keydownToFrameTaskMs:ms});
+  const {startupCalls,written,latency}=await measureInput({page,scenario,count,record,vault,start,errors,stats});
+  const commits = await page.evaluate(() => window.__foundationCommits);
+  if(tabs)await context.close();
+  const driver=tabs?await writerTabs({browser,root,origin,bridge,errors}):undefined;
+  const soak = seconds ? await exerciseWriters({page,vault,seconds,record,errors,driver}) : undefined;
+  if (commits !== undefined) {
+    if (!commits.length) throw Error('Empty React profile');
+    writeFileSync(join(out,'commits.json'),JSON.stringify(commits,null,2));
   }
-  await page.keyboard.press('Control+s');
-  await page.waitForFunction(()=>document.querySelector('.local-state')?.dataset.state==='Saved' &&
-    (!document.querySelector('.secondary-pane')||document.querySelector('.secondary-pane [role=status]')?.textContent==='Local: Saved'));
-  let written=0;
-  for (const [file, text] of original) {
-    const occurrences = s => s.split('\n---\n').at(-1).split('q').length-1;
-    const current=readFileSync(join(vault,'Journal',file),'utf8').replaceAll('\r','');
-    written+=occurrences(current)-occurrences(text.replaceAll('\r',''));
-  }
-  if (written!==count || errors.length) throw Error(JSON.stringify({written,count,errors}));
-  const summary = {env, startupCalls, totalCalls:stats, written, keydownToFrameTaskMs:distribution(latency)};
+  const summary = {soak,...(commits ? {reactRenderMs:distribution(commits.map(item=>item.actualMs))} : {}),env, startupCalls, totalCalls:stats, written, keydownToFrameTaskMs:distribution(latency)};
   writeFileSync(join(out,'summary.json'),JSON.stringify(summary,null,2));
   console.log(JSON.stringify(summary));
 } catch(error) {

@@ -63,6 +63,38 @@ public sealed class VaultTests : IDisposable
         Assert.Throws<FileNotFoundException>(() => store.Load(id));
     }
 
+    [Theory]
+    [InlineData("Staged", "StorageError")]
+    [InlineData("MarkdownReplaced", "Forbidden")]
+    [InlineData("SidecarReplaced", "StorageError")]
+    [InlineData("HeadReplaced", "Forbidden")]
+    [InlineData("IndexCommitting", "StorageError")]
+    public void FailureAfterDurableIntentCannotAcknowledgeOrClearDirtyState(string phase, string code)
+    {
+        var note = Store().Create("2026-01-01","Uncertain write");
+        var bridge = new Bridge(Store(point =>
+        {
+            if (point != phase) return;
+            if (code == "Forbidden") throw new UnauthorizedAccessException("Injected permission failure");
+            throw new IOException("Injected disk full", unchecked((int)0x80070070));
+        }));
+        RpcResponse Call(string method, object value)
+        {
+            var request = JsonSerializer.Serialize(new { protocolVersion = 1, requestId = "test", method, @params = value },
+                JsonSerializerOptions.Web);
+            return JsonSerializer.Deserialize(bridge.Handle(request),ProtocolJson.Default.RpcResponse)!;
+        }
+        Assert.Null(Call("documents.dirty",true).Error);
+        var failure = Call("documents.save",Edit(note,"retained"));
+        Assert.Null(failure.Result);
+        Assert.Equal(code,failure.Error?.Code);
+        Assert.True(bridge.HasUnsavedChanges);
+        Assert.NotNull(Call("app.previewClear",new {}).Error);
+        var restored = Store().Load(note.Header.Id);
+        Assert.Equal("retained",restored.Body);
+        Assert.Equal(2,restored.Sidecar.Revision);
+    }
+
     public void Dispose() { if (Directory.Exists(parent)) Directory.Delete(parent, true); }
 
     [Theory]

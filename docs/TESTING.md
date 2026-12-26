@@ -65,3 +65,101 @@ Fixture version foundation-1 uses seed 261226 for deterministic IDs, fixed dates
 The Core run creates its own fixture, checks counts and readback, and measures initial indexing, a warm loop, up to five process-local reopens and a full rebuild. Raw samples include wall time in ms, process CPU deltas, approximate allocated bytes, working set and cumulative GC counts. Percentiles use nearest rank and include the first observation. A single rebuild is a sample, not a latency estimate. Durability timings include real writes. CI checks fixture and correctness invariants only. Compare timings on a quiet fixed host, retaining failed runs, raw data and outliers.
 
 The Chromium runner serves the production bundle through Playwright, replacing only the WebView transport with a test adapter to a disposable Release Core host. It measures keydown to a task after the next animation frame following DOM input, verifies inserted text on disk, and records envelope bytes and round trips. Use a populated editable scenario. Keep browser measurements separate from compositor timing, IME and native acceptance. Use scripts/measure-startup.ps1 on Windows for actual process starts, keeping first and subsequent profile launches separate.
+
+### Catalog, crash, and Windows input probes
+
+Use a disposable completed numeric Foundation directory for the catalog run.
+The probe opens the disposable index and can run normal recovery. It checks
+every ID and date/ID sort boundary over 500-row pages, January totals, a
+50-row first page for each of three CJK tokens and an eight-note working set.
+Use a separate output for each repetition. The fault probe starts its own
+child for each durable checkpoint, terminates it while suspended, then
+reopens the vault and checks the pair, revision, FTS result and cleanup.
+The injected disk and access errors in Core tests are simulations.
+
+```sh
+dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --catalog artifacts/pages-1k artifacts/core-1k 21
+dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --faults artifacts/interruptions
+node tools/build-profile.mjs artifacts/profiling
+node tools/measure-editor.mjs artifacts/profile-dual dual 31 artifacts/profiling/profile
+```
+
+The profiler substitutes React's profiling build in a separate output only.
+Compare commit counts, sums and distributions in commits.json for identical
+actions. These commits include mounting and saving. The module report contains
+bundler rendered lengths before final compression. Measure actual production
+files separately. Never package the profiling output.
+
+On Windows close the app normally first. Use the exact self-contained Release
+folder for the binary. This launches a visible process with a new private
+test vault and profile. The WebView2 debugging endpoint is on loopback for
+this test only. Run on a trusted isolated machine.
+
+```powershell
+node tools/measure-windows.mjs artifacts/native-input 100 31 path/to/GitPadPlus.App.exe tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll
+```
+
+Use 1, 100, dual, disabled, 250k, 1m, anchors, mixed or images. The 100-note
+scenario rotates eight tabs. Each switch measures Playwright click through
+matching editable content. The input metric uses DOM keydown through the
+task following the next animation frame after input. This proxy excludes
+physical keyboard and display timing. The tool checks written text and a
+normal window close. Samples include host and matching-profile WebView2 CPU
+time, private bytes, working set, process transfer counters and available GPU
+engine snapshots. Shared pages can be double counted, I/O includes cached
+traffic and GPU samples may miss peaks. A null GPU field is missing evidence.
+The close interval includes PowerShell invocation and polling overhead.
+
+Run the isolated SQLite microbenchmark with the same Release benchmark DLL
+and --sqlite-policies followed by a new output path. It runs 51 single-row
+updates per mode on separate synthetic 10,000-row databases. Each set uses
+FULL synchronization, either a fresh unpooled writer or a reused prepared
+command and either DELETE or WAL. An open coordinator connection remains for
+every mode. totalMs ends at commit, excluding close and final checkpoint.
+Each run checks the row count and database integrity. These results cannot
+qualify a journal change in the application.
+
+Use 10000 with measure-windows.mjs for a new monitored-vault import run.
+It waits for the completed native index trace, counts 868 January notes
+and checks a separate unopened synthetic document. pageRpc and monthRpc
+measure request through reply. searchToFrameTask includes input handling,
+debounce, result replacement and a following frame task. monthToFrameTask
+uses the new month heading. durableSaveRpc requires the next revision and
+a separate readback of the body and hash. The scenario needs a desktop
+window with the calendar visible. Do not compare its import or first-profile
+startup to a warm indexed run.
+
+To run the dual-writer renderer soak, append a duration in seconds after
+the explicit generator path. For example, use a new directory with
+`node tools/measure-editor.mjs artifacts/soak dual 7 web-dist apps/GitPadPlus.DevHost/bin/Release/net11.0/GitPadPlus.DevHost.dll tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll 86400`.
+The probe keeps both writers mounted and checks counts in both Markdown
+files after each insertion. It records browser heap and DOM counters. A
+switch request is counted separately from an observed hidden tab. Even
+an entire browser run with observed visibility changes cannot establish
+native background, OS reclaim or physical input acceptance.
+
+The Windows scenario `resize` uses a single-note fixture. After the input
+and file checks it uses SetWindowPos on its own process for 1120, 660 and
+920 device-independent pixels. It records GetDpiForWindow and the WebView
+pixel ratio, requires both desktop and mobile layouts, and checks the visible
+editor and saved text. It never changes the display scale. Coverage is limited
+to the actual DPI of the monitor used. A multi-monitor change needs its own test.
+
+For observed tab backgrounding install the pinned browser with
+`pnpm exec playwright install --no-shell chromium` and append `tabs` after
+the duration. This selects full Chromium's headless mode. The run fails if
+the inactive writer is never hidden by an actual tab switch, or if returning
+to it does not emit a visible transition. Samples include live and browser
+DOM counters. A separate final reading after collection is recorded outside
+the measured loop. Keep both the original and collected samples. This probe
+does not qualify Android activity recreation or OS reclaim.
+
+The hosted Windows migration dispatch checks the machine and user Evergreen
+registrations before starting the archived Alpha.2 binary. Only a dispatched
+GitHub-hosted Windows runner can run the provisioning script. If absent it
+uses the [Microsoft WebView2 bootstrapper](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution),
+verifies its Authenticode publisher and signature, logs the installer SHA-256
+and checks the runtime registration again. The ZIP and application have no
+installer or network dependency for this check. A CDP connection failure
+retains response categories and profile-scoped process counts without
+including command lines or WebView profile contents.
