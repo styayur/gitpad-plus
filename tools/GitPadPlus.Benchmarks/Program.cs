@@ -4,7 +4,7 @@ using System.Text.Json;
 using GitPadPlus.Core;
 using GitPadPlus.Benchmarks;
 
-if (Foundation.TryRun(args) || Soak.TryRun(args) || StartupFixture.TryRun(args)) return;
+if (Foundation.TryRun(args) || Faults.TryRun(args) || SqlitePolicies.TryRun(args) || Soak.TryRun(args) || StartupFixture.TryRun(args)) return;
 
 if (args.Length == 4 && args[0] == "--verify-close-fixture")
 {
