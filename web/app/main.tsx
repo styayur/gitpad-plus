@@ -57,7 +57,16 @@ function App() {
   const [commandCategory,setCommandCategory]=useState<string|null>(null);
   useEffect(()=>{
     const query=mobileQuery();if(!query)return;
-    const update=()=>setIsMobile(query.matches);
+    const update=()=>{
+      // Calendar is the default on a fresh phone launch. A live desktop
+      // writer entering compact mode keeps the focused document on screen.
+      if(query.matches&&(sessionRef.current||secondaryRef.current)){
+        const showSecond=secondaryRef.current&&(!sessionRef.current||activePane.current==='secondary');
+        setMobilePane(showSecond?'secondary':'primary');
+        setMobileView('write');
+      }
+      setIsMobile(query.matches);
+    };
     update();query.addEventListener('change',update);return()=>query.removeEventListener('change',update);
   },[]);
   useEffect(()=>{setCommandCategory(null);},[mobilePane,mobileView]);
