@@ -87,7 +87,9 @@ public sealed partial class VaultStore
             return new(header, "", sidecar);
         }
     }
-    public Note Load(Guid id, bool verifyHead = true)
+    public Note Load(Guid id, bool verifyHead = true) => ReadPair(id, verifyHead).Note;
+
+    private (Note Note, string Yaml, string SidecarHash) ReadPair(Guid id, bool verifyHead = true)
     {
         lock (gate)
         {
@@ -95,18 +97,21 @@ public sealed partial class VaultStore
             {
             var raw = File.ReadAllText(Markdown(id), Utf8);
             var parsed = Frontmatter.Decode(raw);
-            var sidecar = Read<Sidecar>(AnchorPath(id));
-            if (parsed.Header.Id != id || sidecar.DocumentId != id || sidecar.SchemaVersion != 1 || sidecar.Blocks is null || sidecar.Selections is null || sidecar.ContentHash != Identity.Hash(raw))
+            var sidecarText = File.ReadAllText(AnchorPath(id), Utf8);
+            var sidecar = JsonSerializer.Deserialize(sidecarText, DataJson.Default.Sidecar) ?? throw new InvalidDataException("Invalid JSON.");
+            var markdownHash = Identity.Hash(raw);
+            var sidecarHash = Identity.Hash(sidecarText);
+            if (parsed.Header.Id != id || sidecar.DocumentId != id || sidecar.SchemaVersion != 1 || sidecar.Blocks is null || sidecar.Selections is null || sidecar.ContentHash != markdownHash)
                 throw new RecoveryRequiredException("Markdown/sidecar mismatch; retained unchanged for recovery. External edits require explicit reconciliation.");
             ValidateAnchors(new(id,parsed.Body,parsed.Header.Title,parsed.Header.Tags,sidecar.Revision,sidecar.ContentHash,sidecar.Blocks,sidecar.Selections));
             var headPath=Safe(".gitpad","heads",id+".json");
             if(verifyHead && File.Exists(headPath))
             {
                 var head=Read<PairHead>(headPath);
-                if(head.MarkdownHash!=Identity.Hash(raw)||head.SidecarHash!=Identity.Hash(File.ReadAllText(AnchorPath(id),Utf8)))
+                if(head.MarkdownHash!=markdownHash||head.SidecarHash!=sidecarHash)
                     throw new RecoveryRequiredException("Externally modified pair; explicit reconciliation required.");
             }
-            return new(parsed.Header, parsed.Body, sidecar);
+            return (new(parsed.Header, parsed.Body, sidecar), parsed.Yaml, sidecarHash);
             }
             catch (Exception ex) when (ex is YamlDotNet.Core.YamlException or JsonException or FormatException or InvalidDataException or ArgumentException)
             { throw new RecoveryRequiredException("Invalid persisted metadata; original files retained for repair."); }
@@ -116,22 +121,36 @@ public sealed partial class VaultStore
     {
         lock (gate)
         {
-            var existing = Load(request.Id);
+            var (existing, yaml, priorSidecarHash) = ReadPair(request.Id);
             if (request.ExpectedRevision != existing.Sidecar.Revision || request.ExpectedHash != existing.Sidecar.ContentHash)
                 throw new RevisionConflictException("Stale save rejected. Reload before retrying.");
             ValidateAnchors(request);
-            var raw = File.ReadAllText(Markdown(request.Id), Utf8);
             var unchanged = request.Body == existing.Body && request.Title == existing.Header.Title && request.Tags.SequenceEqual(existing.Header.Tags)
-                && Json(request.Blocks) == Json(existing.Sidecar.Blocks) && Json(request.Selections) == Json(existing.Sidecar.Selections);
+                && SameBlocks(request.Blocks, existing.Sidecar.Blocks) && request.Selections.SequenceEqual(existing.Sidecar.Selections);
             if (unchanged) return existing; // Byte-preserving no-op, including CRLF/frontmatter spacing.
             var header = existing.Header with { Title = request.Title, Tags = request.Tags, UpdatedAt = DateTimeOffset.UtcNow };
-            var text = Frontmatter.Encode(header, request.Body, Frontmatter.Decode(raw).Yaml);
+            var text = Frontmatter.Encode(header, request.Body, yaml);
             var sidecar = new Sidecar(1, request.Id, checked(existing.Sidecar.Revision + 1), Identity.Hash(text), request.Blocks, request.Selections);
-            Commit(request.Id, existing.Sidecar.ContentHash, text, sidecar);
+            Commit(request.Id, existing.Sidecar.ContentHash, text, sidecar, priorSidecarHash);
             Project(header, request.Body);
             return new(header, request.Body, sidecar);
         }
     }
+    private static bool SameBlocks(BlockAnchor[] left, BlockAnchor[] right)
+    {
+        static bool SameArray<T>(T[]? a, T[]? b) =>
+            a == b || (a is not null && b is not null && a.SequenceEqual(b));
+        if (left.Length != right.Length) return false;
+        for (int i = 0; i < left.Length; i++)
+        {
+            var a = left[i];
+            var b = right[i];
+            if (a.Id != b.Id || a.Kind != b.Kind || a.Deleted != b.Deleted || a.Start != b.Start ||
+                a.End != b.End || !SameArray(a.Aliases, b.Aliases) || !SameArray(a.Path, b.Path)) return false;
+        }
+        return true;
+    }
+
     private static void ValidateAnchors(SaveRequest request)
     {
         var ids = new HashSet<Guid>();
@@ -141,14 +160,16 @@ public sealed partial class VaultStore
                 throw new ArgumentException("Invalid or duplicate block.");
             foreach (var alias in block.Aliases ?? []) Identity.Require(alias);
         }
+        if (request.Selections.Length == 0) return;
+        var selectionIds = new HashSet<Guid>();
         foreach (var selection in request.Selections)
         {
-            if (!ids.Add(Identity.Require(selection.Id)) || !request.Blocks.Any(b => b.Id == selection.BlockId)
+            if (!selectionIds.Add(Identity.Require(selection.Id)) || ids.Contains(selection.Id) || !ids.Contains(selection.BlockId)
                 || selection.NormalizationVersion != 1 || selection.Start < 0 || selection.End < selection.Start)
                 throw new ArgumentException("Invalid persistent selection.");
         }
     }
-    private void Commit(Guid id, string oldHash, string text, Sidecar sidecar)
+    private void Commit(Guid id, string oldHash, string text, Sidecar sidecar, string? expectedSidecarHash = null)
     {
         var folder = Safe(".gitpad", "transactions", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
@@ -157,7 +178,12 @@ public sealed partial class VaultStore
         if (File.Exists(Markdown(id))) File.Copy(Markdown(id), Path.Combine(folder, "previous.md"));
         if (File.Exists(AnchorPath(id))) File.Copy(AnchorPath(id), Path.Combine(folder, "previous.json"));
         var previousSidecar=Path.Combine(folder,"previous.json");
-        DurableWrite(Path.Combine(folder, "transaction.json"), Json(new SaveTransaction(id, oldHash, sidecar.ContentHash,File.Exists(previousSidecar)?Identity.Hash(File.ReadAllText(previousSidecar,Utf8)):"")));
+        var backupHash = File.Exists(previousSidecar) ? Identity.Hash(File.ReadAllText(previousSidecar, Utf8)) : "";
+        // Bind the intent to the revision-checked pair, even if an external
+        // writer changed the sidecar before the backup was taken.
+        DurableWrite(Path.Combine(folder, "transaction.json"), Json(new SaveTransaction(id, oldHash, sidecar.ContentHash, expectedSidecarHash ?? backupHash)));
+        if (expectedSidecarHash is not null && expectedSidecarHash != backupHash)
+            throw new RecoveryRequiredException("Sidecar changed before staging. All copies retained.");
         checkpoint?.Invoke("Staged");
         Finish(folder);
     }
@@ -189,11 +215,14 @@ public sealed partial class VaultStore
             File.Move(stagedSidecar, AnchorPath(transaction.Id), true);
         }
         checkpoint?.Invoke("SidecarReplaced");
-        _ = Load(transaction.Id,verifyHead:false);
+        var verified = ReadPair(transaction.Id, verifyHead:false);
+        if (verified.Note.Sidecar.ContentHash != transaction.NewHash || verified.SidecarHash != nextSidecar)
+            throw new RecoveryRequiredException("Pair changed during commit. All copies retained.");
         Directory.CreateDirectory(Safe(".gitpad","heads"));
         var head=Safe(".gitpad","heads",transaction.Id+".json");
-        DurableWrite(head+".new",Json(new PairHead(transaction.NewHash,Identity.Hash(File.ReadAllText(AnchorPath(transaction.Id),Utf8)))));
+        DurableWrite(head+".new",Json(new PairHead(transaction.NewHash, verified.SidecarHash)));
         File.Move(head+".new",head,true);
+        checkpoint?.Invoke("HeadReplaced");
         Directory.Delete(folder, true);
     }
     public void Recover()
@@ -248,9 +277,17 @@ public sealed partial class VaultStore
         {
             using var connection = Connect();
             using var command = connection.CreateCommand();
-            command.CommandText = "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, tags TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notes_date ON notes(date); CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED,title,body); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, markdown_length INTEGER NOT NULL, markdown_ticks INTEGER NOT NULL, anchor_length INTEGER NOT NULL, anchor_ticks INTEGER NOT NULL, issue TEXT NULL);";
+            command.CommandText = "CREATE TABLE IF NOT EXISTS notes(id TEXT PRIMARY KEY, date TEXT NOT NULL, title TEXT NOT NULL, tags TEXT NOT NULL); CREATE INDEX IF NOT EXISTS notes_date_id ON notes(date DESC,id); CREATE VIRTUAL TABLE IF NOT EXISTS search USING fts5(id UNINDEXED,title,body); CREATE TABLE IF NOT EXISTS files(id TEXT PRIMARY KEY, markdown_length INTEGER NOT NULL, markdown_ticks INTEGER NOT NULL, anchor_length INTEGER NOT NULL, anchor_ticks INTEGER NOT NULL, issue TEXT NULL);";
             command.ExecuteNonQuery();
-            RefreshIndex();
+            // Older writers could allocate unrelated rowids in the two tables.
+            // A mismatched mapping must never delete another note's search row.
+            command.CommandText = """
+                SELECT (SELECT COUNT(*) FROM notes) <> (SELECT COUNT(*) FROM search)
+                    OR EXISTS (SELECT 1 FROM search s LEFT JOIN notes n ON n.rowid=s.rowid
+                               WHERE n.id IS NULL OR n.id<>s.id);
+                """;
+            if ((long)command.ExecuteScalar()! != 0) RebuildIndex();
+            else RefreshIndex();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
         {
@@ -288,7 +325,8 @@ public sealed partial class VaultStore
     // Unchanged pairs are recognised by both file stamps (length + last-write
     // time) without reopening them. Any read still verifies hashes and heads;
     // this only decides whether a disposable projection row needs rebuilding.
-    public void RefreshIndex()
+    public void RefreshIndex() => RefreshIndex(verifyContents: false);
+    public void RefreshIndex(bool verifyContents)
     {
         lock (gate)
         {
@@ -303,14 +341,30 @@ public sealed partial class VaultStore
                 while (reader.Read())
                     stored[Guid.Parse(reader.GetString(0))] = new(reader.GetInt64(1), reader.GetInt64(2), reader.GetInt64(3), reader.GetInt64(4), reader.IsDBNull(5) ? null : reader.GetString(5));
             }
-            var seen = new HashSet<Guid>();
-            foreach (var file in Directory.EnumerateFiles(Safe("Journal"), "*.md"))
+            // Reuse directory enumeration metadata. Opening a changed pair
+            // still validates every path component, head and content hash.
+            var anchors = new Dictionary<Guid, (long Length, long Ticks)>();
+            foreach (var file in new DirectoryInfo(Safe(".gitpad", "anchors")).EnumerateFiles("*.json"))
             {
-                _ = Safe("Journal", Path.GetFileName(file));
-                if (!Guid.TryParse(Path.GetFileNameWithoutExtension(file), out var id)) { AddIssueOnce(null, "UnknownFilename"); continue; }
-                seen.Add(id);
-                var stamp = StampOf(id);
-                if (stored.TryGetValue(id, out var previous) && previous == stamp) { if (previous.Issue is not null) AddIssueOnce(id, previous.Issue); continue; }
+                RejectEntryLink(file);
+                if (Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "D", out var key))
+                    anchors[key] = (file.Length, file.LastWriteTimeUtc.Ticks);
+            }
+            foreach (var file in new DirectoryInfo(Safe("Journal")).EnumerateFiles("*.md"))
+            {
+                RejectEntryLink(file);
+                if (!Guid.TryParseExact(Path.GetFileNameWithoutExtension(file.Name), "D", out var id))
+                {
+                    AddIssueOnce(null, "UnknownFilename");
+                    continue;
+                }
+                var anchor = anchors.GetValueOrDefault(id, (-1L, -1L));
+                var stamp = new FileStamp(file.Length, file.LastWriteTimeUtc.Ticks, anchor.Item1, anchor.Item2);
+                if (stored.Remove(id, out var previous) && !verifyContents && previous with { Issue = null } == stamp)
+                {
+                    if (previous.Issue is not null) AddIssueOnce(id, previous.Issue);
+                    continue;
+                }
                 try
                 {
                     var note = Load(id);
@@ -319,17 +373,28 @@ public sealed partial class VaultStore
                 }
                 catch (Exception ex) when (ex is IOException or ArgumentException) { RecordIndexIssue(connection, transaction, id); }
             }
-            foreach (var id in stored.Keys.Where(id => !seen.Contains(id)))
-            {
-                using var command = connection.CreateCommand();
-                command.Transaction = transaction;
-                command.CommandText = "DELETE FROM notes WHERE id=$id; DELETE FROM search WHERE id=$id; DELETE FROM files WHERE id=$id;";
-                command.Parameters.AddWithValue("$id", id.ToString());
-                command.ExecuteNonQuery();
-                RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
-            }
+            foreach (var id in stored.Keys) RemoveProjection(connection, transaction, id);
             transaction.Commit();
         }
+    }
+    private static void RejectEntryLink(FileInfo file)
+    {
+        if ((file.Attributes & FileAttributes.ReparsePoint) != 0)
+            throw new UnauthorizedAccessException("Symbolic links and reparse points are not allowed.");
+    }
+
+    private const string RemoveRow = """
+        DELETE FROM search WHERE rowid=(SELECT rowid FROM notes WHERE id=$id);
+        DELETE FROM notes WHERE id=$id;
+        """;
+    private void RemoveProjection(SqliteConnection connection, SqliteTransaction transaction, Guid id)
+    {
+        using var command = connection.CreateCommand();
+        command.Transaction = transaction;
+        command.CommandText = RemoveRow + " DELETE FROM files WHERE id=$id;";
+        command.Parameters.AddWithValue("$id", id.ToString());
+        command.ExecuteNonQuery();
+        RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
     }
     private sealed record FileStamp(long MarkdownLength, long MarkdownTicks, long AnchorLength, long AnchorTicks, string? Issue = null);
     private FileStamp StampOf(Guid id)
@@ -348,7 +413,7 @@ public sealed partial class VaultStore
         AddIssueOnce(id, "MetadataMismatch");
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "DELETE FROM notes WHERE id=$id; DELETE FROM search WHERE id=$id; INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,'MetadataMismatch');";
+        command.CommandText = RemoveRow + " INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,'MetadataMismatch');";
         var stamp = StampOf(id);
         command.Parameters.AddWithValue("$id", id.ToString());
         command.Parameters.AddWithValue("$length", stamp.MarkdownLength);
@@ -362,13 +427,23 @@ public sealed partial class VaultStore
         using var connection = Connect();
         using var transaction = connection.BeginTransaction();
         Project(connection,transaction,header,body,StampOf(header.Id));
+        checkpoint?.Invoke("IndexCommitting");
         transaction.Commit();
+        RecoveryIssues.RemoveAll(i => i.DocumentId == header.Id && i.Code == "MetadataMismatch");
     }
     private static void Project(SqliteConnection connection,SqliteTransaction transaction,DocumentHeader header,string body,FileStamp stamp)
     {
         using var command = connection.CreateCommand();
         command.Transaction = transaction;
-        command.CommandText = "INSERT OR REPLACE INTO notes VALUES($id,$date,$title,$tags); DELETE FROM search WHERE id=$id; INSERT INTO search VALUES($id,$title,$body); INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,NULL);";
+        command.CommandText = """
+            INSERT INTO notes(id,date,title,tags) VALUES($id,$date,$title,$tags)
+              ON CONFLICT(id) DO UPDATE SET date=excluded.date,title=excluded.title,tags=excluded.tags;
+            INSERT OR REPLACE INTO search(rowid,id,title,body)
+              SELECT n.rowid,n.id,n.title,$body FROM notes n WHERE n.id=$id
+              AND NOT EXISTS (SELECT 1 FROM search s WHERE s.rowid=n.rowid
+                              AND s.id=n.id AND s.title=n.title AND s.body=$body);
+            INSERT OR REPLACE INTO files VALUES($id,$length,$ticks,$anchorLength,$anchorTicks,NULL);
+            """;
         command.Parameters.AddWithValue("$id", header.Id.ToString());
         command.Parameters.AddWithValue("$date", header.Date);
         command.Parameters.AddWithValue("$title", header.Title);
@@ -380,21 +455,91 @@ public sealed partial class VaultStore
         command.Parameters.AddWithValue("$anchorTicks", stamp.AnchorTicks);
         command.ExecuteNonQuery();
     }
-    public NoteSummary[] List(string? date = null, string? search = null)
+    public NoteSummary[] List(string? date = null, string? search = null) =>
+        QueryNotes(date, date, search, null, null);
+
+    public NoteSummary[] Page(PageQuery query)
+    {
+        if (query.Limit is < 1 or > 500) throw new ArgumentException("Page size must be 1..500.");
+        ValidateDate(query.From);
+        ValidateDate(query.Through);
+        if (query.From is not null && query.Through is not null && string.CompareOrdinal(query.From, query.Through) > 0)
+            throw new ArgumentException("Inverted date range.");
+        if (query.After is { } cursor)
+        {
+            ValidateDate(cursor.Date);
+            Identity.Require(cursor.Id);
+        }
+        return QueryNotes(query.From, query.Through, query.Search, query.After, query.Limit);
+    }
+
+    private static void ValidateDate(string? date)
+    {
+        if (date != null && !DateOnly.TryParseExact(date, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out _)) throw new ArgumentException("Date must be YYYY-MM-DD.");
+    }
+
+    public DayCount[] Month(string month)
+    {
+        ValidateDate(month + "-01");
+        lock (gate)
+        {
+            using var connection = Connect();
+            using var command = connection.CreateCommand();
+            command.CommandText = "SELECT date,COUNT(*) FROM notes WHERE date BETWEEN $from AND $through GROUP BY date ORDER BY date";
+            command.Parameters.AddWithValue("$from", month + "-01");
+            command.Parameters.AddWithValue("$through", month + "-31");
+            using var reader = command.ExecuteReader();
+            var results = new List<DayCount>();
+            while (reader.Read()) results.Add(new(reader.GetString(0), reader.GetInt32(1)));
+            return results.ToArray();
+        }
+    }
+
+    private NoteSummary[] QueryNotes(string? from, string? through, string? search, NoteCursor? after, int? limit)
     {
         lock (gate)
         {
             using var connection = Connect();
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT id,date,title,tags FROM notes WHERE ($date IS NULL OR date=$date) AND ($search IS NULL OR id IN (SELECT id FROM search WHERE search MATCH $search)) ORDER BY date DESC,id";
-            command.Parameters.AddWithValue("$date", (object?)date ?? DBNull.Value);
-            // Quote as a literal FTS phrase; do not allow user text to become FTS syntax.
-            command.Parameters.AddWithValue("$search", search is null ? DBNull.Value : '"' + search.Replace("\"", "\"\"") + '"');
+            var predicates = new List<string>();
+            void Where(string clause, string parameter, object value)
+            {
+                predicates.Add(clause);
+                command.Parameters.AddWithValue(parameter, value);
+            }
+            if (from is not null && from == through) Where("date=$date", "$date", from);
+            else
+            {
+                if (from is not null) Where("date>=$from", "$from", from);
+                if (through is not null) Where("date<=$through", "$through", through);
+            }
+            if (search is not null)
+                Where("rowid IN (SELECT rowid FROM search WHERE search MATCH $search)", "$search", '"' + search.Replace("\"", "\"\"") + '"');
+            if (after is not null)
+            {
+                Where("date<=$dateCursor AND (date<>$dateCursor OR id>$idCursor)", "$dateCursor", after.Date);
+                command.Parameters.AddWithValue("$idCursor", after.Id.ToString());
+            }
+            command.CommandText = "SELECT id,date,title,tags FROM notes" +
+                (predicates.Count == 0 ? "" : " WHERE " + string.Join(" AND ", predicates)) + " ORDER BY date DESC,id";
+            if (limit.HasValue)
+            {
+                command.CommandText += " LIMIT $limit";
+                command.Parameters.AddWithValue("$limit", limit.Value);
+            }
             using var reader = command.ExecuteReader();
             var rows = new List<NoteSummary>();
-            while (reader.Read()) rows.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2), JsonSerializer.Deserialize<string[]>(reader.GetString(3)) ?? []));
+            while (reader.Read()) rows.Add(new(Guid.Parse(reader.GetString(0)), reader.GetString(1), reader.GetString(2),
+                JsonSerializer.Deserialize<string[]>(reader.GetString(3), DataJson.Default.Options) ?? []));
             return rows.ToArray();
         }
+    }
+    private Note Reproject(Guid id)
+    {
+        var current = Load(id);
+        Project(current.Header, current.Body);
+        return current;
     }
     public void Delete(Guid id, long revision)
     {
@@ -408,7 +553,10 @@ public sealed partial class VaultStore
             DurableWrite(Path.Combine(trash, "deleted.json"), Json(new DeleteMarker(id, revision)));
             File.Move(Markdown(id), Path.Combine(trash, "document.md"), true);
             File.Move(AnchorPath(id), Path.Combine(trash, "sidecar.json"), true);
-            RefreshIndex();
+            using var connection = Connect();
+            using var transaction = connection.BeginTransaction();
+            RemoveProjection(connection, transaction, id);
+            transaction.Commit();
         }
     }
     public AppSettings GetSettings() => File.Exists(Safe(".gitpad", "settings.json")) ? Read<AppSettings>(Safe(".gitpad", "settings.json")) : new();

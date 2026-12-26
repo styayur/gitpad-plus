@@ -21,6 +21,36 @@ Restore rejects an occupied active identity before recording its intent. A
 restoring.json record binds the retained Markdown and sidecar hashes. Restart
 recovery completes that intent before applying old deletion tombstones. After
 both original files validate, the complete tombstone folder moves atomically
-under .gitpad/restored, and the disposable index is rebuilt. The archive
+under .gitpad/restored, and its index row is refreshed. The archive
 preserves the previous deletion transaction. Restoring a different source over
 an occupied identity raises a conflict and retains the source copies.
+
+## Derived index and long-running storage tests
+
+The pair head, Markdown and sidecar remain authoritative. A save verifies the
+pair before the no-op comparison, carries the original sidecar hash across
+staging and checks the committed pair before replacing its head. A failure
+after commit can leave the source ahead of SQLite. Reopen and verify the
+revision before retrying an uncertain write.
+
+FTS5 uses the note rowid. On open, a mapping mismatch from an earlier writer
+triggers a transactional rebuild. Date, title and tags use an upsert that
+preserves rowid. A metadata-only projection keeps the search entry. Delete
+and restore update one identity. Directory stamps accelerate routine opens.
+Explicit recovery checks validate the contents even with identical timestamps.
+Reads still verify each pair and quarantine mismatches from search on refresh.
+
+Protocol v1 keeps documents.list and calendar.query. Shell-only documents.page
+accepts limit (1 to 500), optional inclusive from and through ISO dates, optional
+literal search and an optional after object containing the last date and id.
+The order is date descending then UUID ascending. Restart pagination after an
+index change. calendar.month accepts a YYYY-MM month and returns nonempty
+date and count pairs. Search keeps FTS5 phrase semantics including token
+boundaries for CJK. Arbitrary substring matching is outside this API.
+
+Run the Release benchmarks with --storage-soak <new-directory> 86400 to
+alternate edits between two documents, re-open the vault every 20 writes,
+and verify both pairs and search. The output includes elapsed time, commit
+samples, process memory, cumulative CPU and GC counts. Only completed.json
+marks the end of the requested duration. The probe exercises Core and has
+no device lifecycle coverage.

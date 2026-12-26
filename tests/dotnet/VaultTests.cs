@@ -135,6 +135,7 @@ public sealed class VaultTests : IDisposable
         Assert.Equal("new", store.Load(note.Header.Id).Body);
     }
     [Theory] [InlineData("Staged")] [InlineData("MarkdownReplaced")] [InlineData("SidecarReplaced")]
+    [InlineData("HeadReplaced")] [InlineData("IndexCommitting")]
     public void InterruptedSaveRecoversMatchingPair(string stage)
     {
         var note = Store().Create("2026-10-31", "Crash");
@@ -627,5 +628,99 @@ public sealed class VaultTests : IDisposable
         var reopened = Store();
         Assert.Equal(note.Header.Id, Assert.Single(reopened.List()).Id);
         Assert.Empty(reopened.RecoveryIssues);
+    }
+    [Fact] public void ManualVerificationFindsExternalEditsEvenWithSpoofedStamps()
+    {
+        var store = Store();
+        var note = store.Create("2026-03-01", "Alpha");
+        var path = store.Safe("Journal", note.Header.Id + ".md");
+        var stamp = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path, File.ReadAllText(path).Replace("Alpha", "Bravo"));
+        File.SetLastWriteTimeUtc(path, stamp);
+        Assert.Throws<RecoveryRequiredException>(() => store.Load(note.Header.Id));
+        store.RefreshIndex(verifyContents: true);
+        Assert.Empty(store.List());
+        Assert.Equal(note.Header.Id, Assert.Single(store.RecoveryIssues).DocumentId);
+        Assert.Contains("Bravo", File.ReadAllText(path));
+    }
+
+    [Fact] public void KeysetPagesRespectTiesSearchUnicodeAndInclusiveDateRange()
+    {
+        var store = Store();
+        foreach (var day in new[] { "2026-02-28", "2026-03-01", "2026-03-01", "2026-03-01", "2026-03-02", "2026-04-01" })
+            store.Create(day, "中文 日本語 한국어");
+        var expected = store.List().Where(note => note.Date.StartsWith("2026-03", StringComparison.Ordinal)).Select(n => n.Id).ToArray();
+        Assert.Equal([new DayCount("2026-03-01", 3), new DayCount("2026-03-02", 1)], store.Month("2026-03"));
+        foreach (var term in new[] { "中文", "日本語", "한국어", null })
+        {
+            var page = new PageQuery(2, "2026-03-01", "2026-03-02", term);
+            var first = store.Page(page);
+            Assert.Equal(2, first.Length);
+            var second = store.Page(page with { After = new(first[^1].Date, first[^1].Id) });
+            Assert.Equal(expected, first.Concat(second).Select(n => n.Id));
+            Assert.Empty(store.Page(page with { After = new(second[^1].Date, second[^1].Id) }));
+        }
+        Assert.Throws<ArgumentException>(() => store.Page(new(501)));
+        Assert.Throws<ArgumentException>(() => store.Page(new(1, "2025-02-29")));
+        Assert.Throws<ArgumentException>(() => store.Month("2026-13"));
+        Assert.Empty(store.Page(new(2, Search: "\" OR banana")));
+        var bridge = new Bridge(store);
+        var result = bridge.Handle("""{"protocolVersion":1,"requestId":"p","method":"documents.page","params":{"limit":1}}""");
+        using var envelope = JsonDocument.Parse(result);
+        Assert.Equal(1, envelope.RootElement.GetProperty("result").GetArrayLength());
+    }
+
+    [Fact] public void SearchTracksReplacementsTrashRestoreAndOldRowNumbering()
+    {
+        var store = Store();
+        var first = store.Create("2026-03-01", "Before");
+        var second = store.Create("2026-03-02", "Unaffected");
+        var edit = store.Save(Edit(first, "Delta") with { Title = "After" });
+        Assert.Empty(store.List(search: "Before"));
+        Assert.Equal(first.Header.Id, Assert.Single(store.List(search: "After")).Id);
+        store.Delete(first.Header.Id, edit.Sidecar.Revision);
+        Assert.Empty(store.List(search: "Delta"));
+        store.Restore(first.Header.Id);
+        using (var connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=" + store.Safe(".gitpad", "index.sqlite") + ";Pooling=False"))
+        {
+            connection.Open();
+            using var command = connection.CreateCommand();
+            command.CommandText = "UPDATE search SET rowid=rowid+20;";
+            command.ExecuteNonQuery();
+            command.CommandText = "EXPLAIN QUERY PLAN SELECT id,date,title,tags FROM notes WHERE date >= '2026-01-01' AND date <= '2026-03-31' ORDER BY date DESC,id LIMIT 100";
+            using var plan = command.ExecuteReader();
+            Assert.True(plan.Read());
+            Assert.Contains("notes_date_id", plan.GetString(3));
+        }
+        var reopened = Store();
+        Assert.Equal(first.Header.Id, Assert.Single(reopened.List(search: "Delta")).Id);
+        Assert.Equal(second.Header.Id, Assert.Single(reopened.List(search: "Unaffected")).Id);
+        reopened.RebuildIndex();
+        Assert.Equal(2, reopened.List().Length);
+    }
+
+    [Fact] public void NoOpWithDeserializedPathsAndAliasesKeepsRevisionAndStillVerifiesThePair()
+    {
+        var store = Store();
+        var note = store.Create("2026-03-01", "Anchors");
+        var block = new BlockAnchor(Guid.CreateVersion7(), "paragraph", 0, 2, Aliases: [Guid.CreateVersion7()], Path: [0]);
+        var saved = store.Save(Edit(note, "文档", [block]));
+        var checkedStore = Store(_ => throw new InvalidOperationException("No-op must not stage anything."));
+        Assert.Equal(saved.Sidecar.Revision, checkedStore.Save(Edit(saved, "文档", [block])).Sidecar.Revision);
+        File.AppendAllText(store.Safe(".gitpad", "anchors", note.Header.Id + ".json"), " ");
+        Assert.Throws<RecoveryRequiredException>(() => checkedStore.Save(Edit(saved, "文档", [block])));
+    }
+
+    [Fact] public void ExternalSidecarRaceDuringStagingRetainsAllCopies()
+    {
+        var store = Store();
+        var note = store.Create("2026-03-01", "Conflict");
+        var path = store.Safe(".gitpad", "anchors", note.Header.Id + ".json");
+        var external = File.ReadAllText(path) + " ";
+        var raced = Store(point => { if (point == "Staged") File.WriteAllText(path, external); });
+        Assert.Throws<RecoveryRequiredException>(() => raced.Save(Edit(note, "user edits")));
+        Assert.Equal(external, File.ReadAllText(path));
+        var stage = Assert.Single(Directory.EnumerateDirectories(store.Safe(".gitpad", "transactions")));
+        Assert.Contains("user edits", File.ReadAllText(Path.Combine(stage, "new.md")));
     }
 }
