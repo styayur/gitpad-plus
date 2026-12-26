@@ -7,7 +7,7 @@ import { changes, indexByDate, updateSummary, type Change } from './changes';
 import type { Note, Summary, Settings } from '../bridge/types';
 import { DocumentSession } from '../editor/session';
 import type { EditorHandle } from '../editor/Editor';
-import { parseLink } from '../anchors';
+import { parseLink } from '../anchors/links';
 import { PluginHost, type PluginData } from '../plugin-host/host';
 import toolbar from '../../plugins/official-toolbar';
 import stats from '../../plugins/official-calendar-stats';

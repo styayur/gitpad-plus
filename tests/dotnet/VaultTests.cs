@@ -11,6 +11,58 @@ public sealed class VaultTests : IDisposable
     private string Root => Path.Combine(parent, "Vault");
     private VaultStore Store(Action<string>? checkpoint = null) => new(Root, checkpoint);
     private static SaveRequest Edit(Note note, string body, BlockAnchor[]? blocks = null, SelectionAnchor[]? selections = null) => new(note.Header.Id, body, note.Header.Title, note.Header.Tags, note.Sidecar.Revision, note.Sidecar.ContentHash, blocks ?? [], selections ?? []);
+    [Fact] public void ReopenedDocumentDoesNotShareMutableMetadataOrTrustOldHashes()
+    {
+        var store = Store();
+        var note = store.Create("2026-01-01", "Original");
+        var id = note.Header.Id;
+        var alias = Guid.CreateVersion7();
+        var block = new BlockAnchor(Guid.CreateVersion7(), "paragraph", 0, 5, Aliases: [alias], Path: [0]);
+        store.Save(Edit(note, "Alpha", [block]) with { Tags = ["before"] });
+        for (int i = 0; i < 3; i++)
+        {
+            var loaded = store.Load(id);
+            Assert.Equal("before", Assert.Single(loaded.Header.Tags));
+            var current = Assert.Single(loaded.Sidecar.Blocks);
+            Assert.Equal(alias, Assert.Single(current.Aliases!));
+            Assert.Equal(0, Assert.Single(current.Path!));
+            loaded.Header.Tags[0] = "mutation";
+            current.Aliases![0] = Guid.CreateVersion7();
+            current.Path![0] = 99;
+            loaded.Sidecar.Blocks[0] = current with { Deleted = true };
+        }
+        Assert.False(store.Load(id).Sidecar.Blocks[0].Deleted);
+        var path = store.Safe("Journal",id+".md");
+        var before = File.ReadAllText(path);
+        var stamp = File.GetLastWriteTimeUtc(path);
+        File.WriteAllText(path,before.Replace("Alpha","Bravo"));
+        File.SetLastWriteTimeUtc(path,stamp);
+        Assert.Throws<RecoveryRequiredException>(() => store.Load(id));
+        File.WriteAllText(path,before);
+        Assert.Equal("Alpha", store.Load(id).Body);
+        File.AppendAllText(store.Safe(".gitpad","anchors",id+".json")," ");
+        Assert.Throws<RecoveryRequiredException>(() => store.Load(id));
+    }
+
+    [Fact] public void CachedDocumentRechecksHeadAndFileExistenceOnEveryLoad()
+    {
+        var store = Store();
+        var note = store.Create("2026-01-01","Tracked");
+        var id = note.Header.Id;
+        store.Load(id);
+        var head = store.Safe(".gitpad","heads",id+".json");
+        var source = File.ReadAllText(head);
+        File.WriteAllText(head,source.Replace(note.Sidecar.ContentHash, new string('a',64)));
+        Assert.Throws<RecoveryRequiredException>(() => store.Load(id));
+        File.WriteAllText(head,source);
+        store.Delete(id,note.Sidecar.Revision);
+        Assert.Throws<FileNotFoundException>(() => store.Load(id));
+        Assert.Equal(note.Header.Id,store.Restore(id).Header.Id);
+        store.Load(id);
+        store.Clear(store.PreviewClear(false).Confirmation,false);
+        Assert.Throws<FileNotFoundException>(() => store.Load(id));
+    }
+
     public void Dispose() { if (Directory.Exists(parent)) Directory.Delete(parent, true); }
 
     [Theory]

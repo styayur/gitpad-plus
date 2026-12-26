@@ -80,3 +80,16 @@ and verify both pairs and search. The output includes elapsed time, commit
 samples, process memory, cumulative CPU and GC counts. Only completed.json
 marks the end of the requested duration. The probe exercises Core and has
 no device lifecycle coverage.
+
+## Repeated reads and workspace entry
+
+A vault retains at most eight recent parsed documents. The combined limit is
+4,194,304 UTF-16 units of original Markdown and sidecar text. Parsed objects
+and managed heap overhead are additional. Every open revalidates the paths,
+reads both sources, hashes them and checks the current head before reusing a
+parse. Returned arrays are isolated from cached values. Index scans bypass
+the cache. Save, delete and confirmed clear evict retained data. This cache
+does not hold editor views, dirty buffers, image decoders or live Yjs state.
+
+The workspace can parse a local note link before loading the editor. The
+selection tracker and Yjs stay in the lazy editor dependency graph.
