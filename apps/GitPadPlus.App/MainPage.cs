@@ -47,9 +47,9 @@ public sealed class MainPage : ContentPage
         // The WebView below is created in parallel instead of after it.
         var vaultTask=Task.Run(()=>{
             VaultStore vault;
-            lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
+            lock(vaultGate){sharedVault??=VaultStore.OpenMonitored(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
             Volatile.Write(ref openedVault,vault);
-            StartupTrace.Mark("index.ready");
+            StartupTrace.Mark("index.open");
             StartupTrace.Mark("vault.ready");
             return vault;
         });
@@ -68,6 +68,7 @@ public sealed class MainPage : ContentPage
                 MainThread.BeginInvokeOnMainThread(() =>
                 {
                     if (!attached || monitor is null) return;
+                    if (state is "ready" or "polling") StartupTrace.Mark("index.ready");
                     editor.SendRawMessage(JsonSerializer.Serialize(new {type="index-state",state,count,total,changed}));
                 });
             });

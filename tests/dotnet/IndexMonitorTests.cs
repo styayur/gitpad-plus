@@ -9,6 +9,34 @@ public sealed class IndexMonitorTests : IDisposable
     private readonly string root = Path.Combine(Path.GetTempPath(), "gitpad-index-monitor-" + Guid.NewGuid().ToString("N"));
     public void Dispose() { if (Directory.Exists(root)) Directory.Delete(root, true); }
 
+    [Fact] public async Task LargeWorkspaceCanOpenBeforeItsFirstIndexAndIncompleteWorkResumes()
+    {
+        var store = new VaultStore(root);
+        var ids = Enumerable.Range(0,513).Select(_ => Guid.CreateVersion7()).ToArray();
+        const string body = "中文 fixture";
+        foreach (var id in ids)
+        {
+            var markdown = Frontmatter.Encode(new(1,id,"2026-01-01","Entry",[],DateTimeOffset.UnixEpoch,DateTimeOffset.UnixEpoch),body);
+            File.WriteAllText(store.Safe("Journal",id+".md"), markdown);
+            var meta = new Sidecar(1,id,1,Identity.Hash(markdown),[],[]);
+            File.WriteAllText(store.Safe(".gitpad","anchors",id+".json"),System.Text.Json.JsonSerializer.Serialize(meta,DataJson.Default.Sidecar));
+        }
+        store.SetWorkspace(new(ids[..8],ids[0],1,ids[1]));
+        var opening = VaultStore.OpenMonitored(root);
+        Assert.Equal(8,opening.List().Length);
+        Assert.Equal(body,opening.Load(ids[1]).Body);
+        // Simulate exiting after restoration, before the first background scan.
+        var resumed = VaultStore.OpenMonitored(root);
+        var complete = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await using var monitor = new VaultStore.IndexMonitor(resumed,(state,done,total,changed) =>
+        {
+            if (state == "ready" && done == ids.Length && done == total) complete.TrySetResult();
+        });
+        await complete.Task.WaitAsync(TimeSpan.FromSeconds(60));
+        Assert.Empty(resumed.CurrentIssues());
+        Assert.Equal(ids.Length,resumed.List(search:"中文").Length);
+    }
+
     [Fact] public async Task InitialVerificationAndOverflowRepairSpoofedStampsWithoutTouchingSource()
     {
         var store = new VaultStore(root);

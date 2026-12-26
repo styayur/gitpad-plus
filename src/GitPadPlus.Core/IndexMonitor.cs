@@ -7,6 +7,32 @@ public sealed partial class VaultStore
 {
     private event Action? BeforeClear;
 
+    // Only the native shell starts a monitor after workspace restoration.
+    // CLI callers, explicit rebuilds and recovery requests remain synchronous.
+    public static VaultStore OpenMonitored(string managedRoot, string? trustedPlatformBase = null) =>
+        new(managedRoot, null, trustedPlatformBase, monitor: true);
+
+    private bool PrimeLargeWorkspace()
+    {
+        // Avoid a full directory traversal to decide whether to defer it.
+        if (!Directory.EnumerateFiles(Safe("Journal"), "*.md").Skip(512).Any()) return false;
+        using (var connection = Connect())
+        using (var command = connection.CreateCommand())
+        {
+            command.CommandText = "SELECT id,issue FROM files WHERE issue IS NOT NULL";
+            using var reader = command.ExecuteReader();
+            while (reader.Read()) AddIssueOnce(Guid.Parse(reader.GetString(0)),reader.GetString(1));
+        }
+        var workspace = GetWorkspace();
+        if (workspace.Tabs is not { Length: <= 100 }) throw new InvalidDataException("Invalid workspace.");
+        var ids = workspace.Tabs.ToHashSet();
+        if (workspace.ActiveId is Guid active) ids.Add(active);
+        if (workspace.SecondaryId is Guid other) ids.Add(other);
+        foreach (var id in ids) Identity.Require(id);
+        if (ids.Count != 0) VerifyBatch([.. ids]);
+        return true;
+    }
+
     public RecoveryIssue[] CurrentIssues() { lock (gate) return RecoveryIssues.ToArray(); }
 
     // The managed directories and database are validated before enumeration.
@@ -25,7 +51,7 @@ public sealed partial class VaultStore
         {
             using var connection = Connect();
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT id FROM files";
+            command.CommandText = "SELECT id FROM files UNION SELECT id FROM notes";
             using var reader = command.ExecuteReader();
             while (reader.Read()) ids.Add(Guid.Parse(reader.GetString(0)));
         }
@@ -44,7 +70,8 @@ public sealed partial class VaultStore
             current.Transaction = transaction;
             current.CommandText = """
                 SELECT EXISTS (SELECT 1 FROM notes n WHERE n.id=$id AND n.title=$title AND n.date=$date
-                    AND n.tags=$tags AND EXISTS (SELECT 1 FROM search WHERE rowid=n.rowid AND body=$body AND title=$title));
+                    AND n.tags=$tags AND EXISTS (SELECT 1 FROM files WHERE id=n.id AND issue IS NULL)
+                    AND EXISTS (SELECT 1 FROM search WHERE rowid=n.rowid AND body=$body AND title=$title));
                 """;
             foreach (string name in new[] { "$id", "$title", "$date", "$tags", "$body" })
                 current.Parameters.Add(name, SqliteType.Text);
@@ -54,18 +81,19 @@ public sealed partial class VaultStore
                 {
                     using var find = connection.CreateCommand();
                     find.Transaction = transaction;
-                    find.CommandText = "SELECT 1 FROM files WHERE id=$id";
+                    find.CommandText = "SELECT 1 FROM files WHERE id=$id UNION ALL SELECT 1 FROM notes WHERE id=$id";
                     find.Parameters.AddWithValue("$id", id.ToString());
                     if (find.ExecuteScalar() != null)
                     {
                         RemoveProjection(connection, transaction, id);
+                        RecoveryIssues.RemoveAll(i => i.DocumentId == id && i.Code == "MetadataMismatch");
                         changed = true;
                     }
                     continue;
                 }
                 Note note;
-                try { note = Load(id); }
-                catch (RecoveryRequiredException)
+                try { note = ReadPair(id).Note; }
+                catch (Exception ex) when (ex is RecoveryRequiredException or FileNotFoundException)
                 {
                     RecordIndexIssue(connection, transaction, id);
                     changed = true;
@@ -234,8 +262,9 @@ public sealed partial class VaultStore
                             done += chunk.Length;
                             if (full && done % 512 == 0)
                             {
-                                report("checking", done, ids.Count, changed);
-                                changed = false;
+                                bool publish = done <= 1024 || done % 4096 == 0;
+                                report("checking", done, ids.Count, changed && publish);
+                                if (publish) changed = false;
                             }
                             // A writer can acquire the gate between any two batches.
                             await Task.Delay(5,token).ConfigureAwait(false);

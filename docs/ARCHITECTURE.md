@@ -109,3 +109,18 @@ when length and mtime match. A deleted Markdown file removes its projection.
 Invalid pairs remain on disk for explicit recovery. Independent source writes
 are never imported over an open editor. A subsequent save still checks revision,
 content and the recorded pair head.
+
+The native shell uses OpenMonitored. When the Journal has more than 512
+Markdown files, it verifies the saved workspace first (at most 100 tabs and
+their pane IDs). Other results can be missing or stale until the background
+check completes. The UI displays this condition from the first render. The
+index.open trace denotes access to the initial projection. index.ready follows
+a completed background check. Neither event replaces editor.ready, which
+requires a working input surface. Each new process checks again, including
+after an interrupted import. An incompatible FTS mapping still forces an
+immediate rebuild. Explicit refresh, recovery and command-line store opens
+keep their synchronous semantics.
+
+Confirmed clear releases all directory watches under the vault lock before
+moving the managed tree. Monitoring can reconnect only after that lock is
+released. This also permits renaming directories on Windows.

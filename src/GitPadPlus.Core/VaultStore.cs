@@ -20,6 +20,9 @@ public sealed partial class VaultStore
     private static readonly UTF8Encoding Utf8 = new(false, true);
 
     public VaultStore(string managedRoot, Action<string>? checkpoint = null, string? trustedPlatformBase = null)
+        : this(managedRoot, checkpoint, trustedPlatformBase, monitor: false) { }
+
+    private VaultStore(string managedRoot, Action<string>? checkpoint, string? trustedPlatformBase, bool monitor)
     {
         root = Path.GetFullPath(managedRoot);
         if (Path.GetPathRoot(root) == root) throw new ArgumentException("A dedicated application directory is required.");
@@ -35,7 +38,7 @@ public sealed partial class VaultStore
         RecoverClear();
         foreach (var path in new[] { "Journal", "Assets", ".gitpad/anchors", ".gitpad/transactions", ".gitpad/trash" }) Directory.CreateDirectory(Safe(path));
         Recover();
-        InitializeIndex();
+        InitializeIndex(monitor);
     }
 
     public string Safe(params string[] pieces)
@@ -271,7 +274,7 @@ public sealed partial class VaultStore
         connection.Open();
         return connection;
     }
-    private void InitializeIndex()
+    private void InitializeIndex(bool monitor = false)
     {
         try
         {
@@ -287,12 +290,12 @@ public sealed partial class VaultStore
                                WHERE n.id IS NULL OR n.id<>s.id);
                 """;
             if ((long)command.ExecuteScalar()! != 0) RebuildIndex();
-            else RefreshIndex();
+            else if (!monitor || !PrimeLargeWorkspace()) RefreshIndex();
         }
         catch (SqliteException ex) when (ex.SqliteErrorCode is 11 or 26)
         {
             File.Move(Db, Safe(".gitpad", "corrupt-index-" + Guid.NewGuid().ToString("N") + ".sqlite"));
-            InitializeIndex();
+            InitializeIndex(monitor);
         }
     }
     public void RebuildIndex()
