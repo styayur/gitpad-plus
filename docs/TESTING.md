@@ -14,6 +14,12 @@ See docs/acceptance/v0.1.0-alpha.1.md for actual executed results and docs/PRODU
 
 Use disposable app-managed vaults for clear, conflict and fault tests. Windows accepts `GITPAD_ACCEPTANCE_VAULT` before process startup. Single-instance routing requires closing the previous process before changing that path. Retain genuine screenshots, package hashes, OS/runtime versions and test scope.
 
+The hosted Android workflow builds test fixtures without credentials and signs
+the instrumentation APK in the protected environment after checking exact main.
+The emulator job independently checks the same-run source, digest and certificate
+for the test APK, even when the app comes from an immutable candidate run.
+The emulator job receives no signing identity or password.
+
 Android tests operate on the signed Release APK. `scripts/build-android-instrumentation.ps1` builds a separate test-only APK with the same protected signing identity. It does not enable product debugging. The runner locates the real HybridWebView, runs `tests/android/scenario.js`, injects native clipboard/key/touch events and captures unmodified screenshots. Never distribute the test APK as a product asset.
 
 ```powershell
