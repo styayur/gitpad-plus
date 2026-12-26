@@ -276,3 +276,8 @@ nav[aria-label=Notes] .open-note{position:relative;background:var(--journal-canv
   main:has(.secondary-pane)>.primary-pane{grid-area:first;min-height:0;display:flex;flex-direction:column;overflow:hidden}
   main:has(.secondary-pane)>.secondary-pane{grid-area:second;min-height:0;border-top:0;border-left:2px solid var(--line-control);resize:none}
 }
+
+/* Keep seven 44px day targets on a 320px phone without horizontal scrolling. */
+@media(max-width:340px){
+  .calendar-page .calendar,.calendar-page .weekdays{margin-inline:-10px}
+}

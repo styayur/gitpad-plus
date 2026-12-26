@@ -7,6 +7,42 @@ void(async()=>{
   const check=(name,value)=>{if(!value)throw Error(name);checks.push({name,passed:true});};
   const button=label=>[...document.querySelectorAll('button')].find(node=>node.checkVisibility()&&(node.getAttribute('aria-label')??node.textContent.trim())===label);
   const click=label=>{if(!button(label)&&['Settings','Image','Source peek','Paste image','Copy note link','Block link','Selection link','Move to trash','Check recovery'].includes(label))document.querySelector('.note-actions summary')?.click();const node=button(label);if(!node)throw Error('Missing button: '+label);node.click();};
+  // Alpha.2 and wide windows expose the original toolbar and footer. The
+  // current phone layout puts save state in the top bar and docks commands
+  // immediately above the persistent four-destination navigation strip.
+  const phone=()=>!!document.querySelector('.shell[data-mobile=true] .mobile-nav');
+  const savedPrimary=()=>phone()
+    ?document.querySelector('.mobile-save-state[role=status]')?.dataset.state==='Saved'&&!!button('Save')
+    :document.querySelector('footer [role=status]')?.textContent==='Local: Saved';
+  const savedSecondary=()=>phone()
+    ?document.querySelector('.mobile-save-state[role=status]')?.dataset.state==='Saved'&&!!button('Save second pane')
+    :document.querySelector('.secondary-pane [role=status]')?.textContent==='Local: Saved';
+  const second=()=>document.querySelector(phone()?'.mobile-editor-slot:not([hidden]) .ProseMirror':'.secondary-pane .ProseMirror');
+  const splitOpen=()=>phone()?!!button('Second document'):!!document.querySelector('.secondary-pane');
+  const docked=toolbar=>{
+    if(!phone())return Math.abs(toolbar.bottom-innerHeight)<=1;
+    const dock=document.querySelector('.mobile-command-dock').getBoundingClientRect();
+    const nav=document.querySelector('.mobile-nav').getBoundingClientRect();
+    return toolbar.height>=44&&Math.abs(toolbar.top-dock.top)<=1&&Math.abs(dock.bottom-nav.top)<=1&&
+      Math.abs(nav.bottom-innerHeight)<=1&&nav.height>=44&&dock.top>=0;
+  };
+  const footerRect=()=>document.querySelector(phone()?'.mobile-nav':'footer').getBoundingClientRect();
+  const settings=async()=>{
+    if(!phone()){click('Settings');return;}
+    click('More');
+    await until(()=>button('Settings, plugins and appearance'),'settings command on More');
+    click('Settings, plugins and appearance');
+  };
+  const returnToWriting=async()=>{
+    if(!phone())return;
+    click('Write');
+    await until(()=>document.querySelector('.mobile-editor-slot:not([hidden]) .ProseMirror'),'current mobile writer');
+  };
+  const reveal=async(group,label)=>{
+    if(!phone()||button(label))return;
+    click(group+' commands');
+    await until(()=>button(label),label+' grouped command');
+  };
   const newNote=async()=>{
     if(!button('New note')){click('Calendar');await until(()=>button('New note'),'visible calendar note creation');}
     button('New note').click();
@@ -20,7 +56,7 @@ void(async()=>{
     window.HybridWebView.SendRawMessage(JSON.stringify({protocolVersion:1,requestId,method,params}));
   });
   try{
-    await until(()=>window.HybridWebView&&(button('Settings')||document.querySelector('.note-actions summary')),'real app startup');
+    await until(()=>window.HybridWebView&&(phone()||button('Settings')||document.querySelector('.note-actions summary')),'real app startup');
     await until(()=>document.documentElement.dataset.workspaceReady==='true','workspace restoration completed');
     check('Actual Android Release HybridWebView loaded',!!window.HybridWebView);
     const originalSend=window.HybridWebView.SendRawMessage.bind(window.HybridWebView);
@@ -34,7 +70,7 @@ void(async()=>{
     checks.push({name:'Loaded embedded module',scripts:[...document.querySelectorAll('script[src]')].map(node=>node.getAttribute('src'))});
     const phase=window.__acceptancePhase;await wait(1500);
     if(phase==='trash'){
-      if(document.querySelector('.secondary-pane')){click('Close second pane');await until(()=>!document.querySelector('.secondary-pane'),'single pane before trash');}
+      if(splitOpen()){click('Close second pane');await until(()=>!splitOpen(),'single pane before trash');}
       const now=new Date(),date=[now.getFullYear(),String(now.getMonth()+1).padStart(2,'0'),String(now.getDate()).padStart(2,'0')].join('-');
       const created=await rpc('documents.create',{date,title:'Native trash '+Date.now()});
       const id=created.header.id;
@@ -45,10 +81,14 @@ void(async()=>{
       await until(()=>NativeAcceptance.keyboardVisible(),'keyboard for trash fixture');
       NativeAcceptance.paste('Restore original 中文 👩🏽‍💻 punctuation!\nSecond line.');
       await until(()=>editor.textContent.includes('Second line.'),'native trash Unicode input');click('Save');
-      await until(()=>document.querySelector('footer [role=status]')?.textContent==='Local: Saved','trash fixture saved');
+      await until(()=>savedPrimary(),'trash fixture saved');
       NativeAcceptance.hideKeyboard();await until(()=>!NativeAcceptance.keyboardVisible(),'keyboard hidden for note swipe');
       const before=await rpc('documents.load',{id}),pair=NativeAcceptance.sourcePairDigest(id,false);
-      click('Calendar');await until(()=>document.querySelector('aside').checkVisibility(),'calendar list shown');
+      click('Calendar');
+      if(phone()){
+        await until(()=>button('Notes'),'day command');click('Notes');
+        await until(()=>document.querySelector('.note-row'),'day list shown');
+      }else await until(()=>document.querySelector('aside').checkVisibility(),'calendar list shown');
       const row=()=>{const matches=[...document.querySelectorAll('.note-row')].filter(node=>node.querySelector('.open-note small span')?.textContent===id.slice(-6));if(matches.length!==1)throw Error('Trash row identity ambiguous');return matches[0];};
       const point=()=>{row().scrollIntoView({block:'center'});return row().getBoundingClientRect();};
       let position=point();NativeAcceptance.swipe(position.right-30,position.y+position.height/2,position.right-30,position.y+position.height/2-40,innerWidth);
@@ -62,7 +102,12 @@ void(async()=>{
       await until(async()=>!(await rpc('documents.trash')).some(note=>note.id===id),'native undo completed');
       check('Native Undo keeps Markdown and sidecar bytes',NativeAcceptance.sourcePairDigest(id,false)===pair);
       check('Native Undo keeps all identities and metadata',JSON.stringify(await rpc('documents.load',{id}))===JSON.stringify(before));
-      await recycle();touch('Settings');await until(()=>document.querySelector('dialog[open]'),'settings for trash');
+      await recycle();
+      if(phone()){
+        touch('More');await until(()=>button('Settings, plugins and appearance'),'mobile settings for trash');
+        touch('Settings, plugins and appearance');
+      }else touch('Settings');
+      await until(()=>document.querySelector('dialog[open]'),'settings for trash');
       touch('Trash');await until(()=>document.querySelector('dialog[aria-label=Trash]'),'local trash dialog');
       touch('Restore '+before.header.title);await until(async()=>!(await rpc('documents.trash')).some(note=>note.id===id),'native trash restore completed');
       check('Native Trash restore keeps source pair and UUIDs',NativeAcceptance.sourcePairDigest(id,false)===pair&&JSON.stringify(await rpc('documents.load',{id}))===JSON.stringify(before));
@@ -70,7 +115,7 @@ void(async()=>{
       NativeAcceptance.screenshot('trash-native-restored');
       touch('Close trash');touch('Close settings');
     }else if(phase==='writing-end'||phase==='writing-end-two-pane'){
-      if(document.querySelector('.secondary-pane')){click('Close second pane');await until(()=>!document.querySelector('.secondary-pane'),'single pane before long writing');}
+      if(splitOpen()){click('Close second pane');await until(()=>!splitOpen(),'single pane before long writing');}
       const previous=document.querySelector('[role=tab][aria-selected=true]')?.title;
       await newNote();await until(()=>document.querySelector('[role=tab][aria-selected=true]')?.title!==previous&&document.querySelector('.ProseMirror'),'new long writing fixture');
       const split=phase==='writing-end-two-pane';
@@ -81,11 +126,11 @@ void(async()=>{
         [...document.querySelectorAll('[role=tab]')].find(node=>node.title===primaryId).click();
         await until(()=>document.querySelector('[role=tab][aria-selected=true]')?.title===primaryId&&document.querySelector('.ProseMirror'),'primary long fixture restored');
         let select=document.querySelector('select[aria-label="Open beside"]');
-        if(!select.checkVisibility()){document.querySelector('.note-actions summary').click();select=await until(()=>document.querySelector('select[aria-label="Open beside in menu"]'),'split command');}
+        if(!select?.checkVisibility()){document.querySelector('.note-actions summary').click();select=await until(()=>document.querySelector('select[aria-label="Open beside in menu"]'),'split command');}
         select.value=secondaryId;select.dispatchEvent(new Event('change',{bubbles:true}));
-        await until(()=>document.querySelector('.secondary-pane .ProseMirror'),'long secondary editor');
+        await until(()=>second(),'long secondary editor');
       }
-      const editor=document.querySelector(split?'.secondary-pane .ProseMirror':'.milkdown .ProseMirror');
+      const editor=split?second():document.querySelector('.milkdown .ProseMirror');
       const paragraph=editor.querySelector('p');paragraph.scrollIntoView({block:'center'});await wait(400);
       const point=paragraph.getBoundingClientRect();NativeAcceptance.press(point.x+12,point.y+12,innerWidth,80);
       await until(()=>NativeAcceptance.keyboardVisible(),'keyboard for long native writing');
@@ -94,38 +139,43 @@ void(async()=>{
       await wait(1000);
       const selection=getSelection();
       check('Native input leaves a collapsed caret in the last paragraph',selection.isCollapsed&&editor.lastElementChild.contains(selection.focusNode));
-      const caret=selection.getRangeAt(0).getBoundingClientRect(),pane=editor.closest('.editor-pane').getBoundingClientRect(),footer=document.querySelector('footer').getBoundingClientRect(),toolbar=document.querySelector('.format-toolbar').getBoundingClientRect();
+      const caret=selection.getRangeAt(0).getBoundingClientRect(),pane=editor.closest('.editor-pane').getBoundingClientRect(),footer=footerRect(),toolbar=document.querySelector('.format-toolbar').getBoundingClientRect();
       checks.push({name:'Native long-document caret geometry',width:innerWidth,split,caret:caret.toJSON(),pane:pane.toJSON(),footer:footer.toJSON(),toolbar:toolbar.toJSON(),selection:{collapsed:selection.isCollapsed,focusOffset:selection.focusOffset},nativeLayout:NativeAcceptance.layoutDiagnostics()});
       NativeAcceptance.screenshot('writing-end-visible');
       check('Native caret remains visible at the long-document end',caret.top>=Math.max(0,pane.top)-2&&caret.bottom<=Math.min(pane.bottom,footer.top)+2);
-      check('Long writing retains real IME and one docked toolbar',NativeAcceptance.keyboardVisible()&&Math.abs(toolbar.bottom-innerHeight)<=1&&document.querySelectorAll('.format-toolbar').length===1);
-      click(split?'Save second pane':'Save');await until(()=>!document.querySelector('footer').textContent.match(/Unsaved|Saving|SaveError/),'long native writing saved');
+      check('Long writing retains real IME and one docked toolbar',NativeAcceptance.keyboardVisible()&&docked(toolbar)&&document.querySelectorAll('.format-toolbar').length===1);
+      click(split?'Save second pane':'Save');
+      await until(()=>split?savedSecondary():savedPrimary(),'long native writing saved');
       NativeAcceptance.hideKeyboard();
       if(split){click('Close second pane');await until(async()=>!(await rpc('workspace.get')).secondaryId,'long-writing split closure persisted');}
     }else if(phase==='ui-design'){
-      if(document.querySelector('.secondary-pane')){click('Close second pane');await until(()=>!document.querySelector('.secondary-pane'),'single pane before layout measurement');}
+      if(splitOpen()){click('Close second pane');await until(()=>!splitOpen(),'single pane before layout measurement');}
       await until(()=>document.querySelector('.milkdown .ProseMirror'),'restored writing surface');
       const id=document.querySelector('[role=tab][aria-selected=true]').title,before=await rpc('documents.load',{id});
       NativeAcceptance.hideKeyboard();
-      const theme=async value=>{click('Settings');const select=await until(()=>document.querySelector('dialog select[aria-label=Theme]'),'theme control');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>document.documentElement.dataset.theme===value,'applied theme');await wait(800);NativeAcceptance.screenshot('ui-settings-'+value);click('Save settings');await until(()=>!document.querySelector('dialog[open]'),'settings closed');await until(()=>document.querySelector('.milkdown .ProseMirror'),'editor rebuilt');await wait(300);};
+      const theme=async value=>{await settings();const select=await until(()=>document.querySelector('dialog select[aria-label=Theme]'),'theme control');select.value=value;select.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>document.documentElement.dataset.theme===value,'applied theme');await wait(800);NativeAcceptance.screenshot('ui-settings-'+value);click('Save settings');await until(()=>!document.querySelector('dialog[open]'),'settings closed');await returnToWriting();await until(()=>document.querySelector('.milkdown .ProseMirror'),'editor rebuilt');await wait(300);};
       await theme('light');await wait(800);NativeAcceptance.screenshot('ui-editor-light');
       await theme('dark');await wait(800);NativeAcceptance.screenshot('ui-editor-dark');
       click('Calendar');await wait(300);
       const day=document.querySelector('.calendar button').getBoundingClientRect();
       check('Android calendar touch targets are at least 44 by 44 CSS pixels',day.width>=44&&day.height>=44);
-      NativeAcceptance.screenshot('ui-calendar-dark');click('Back to writing');await wait(300);
+      NativeAcceptance.screenshot('ui-calendar-dark');if(phone())await returnToWriting();else click('Back to writing');await wait(300);
       NativeAcceptance.hideKeyboard();await until(()=>!NativeAcceptance.keyboardVisible(),'keyboard hidden before viewport baseline');await wait(600);
       const fullHeight=innerHeight,active=document.querySelector('.milkdown .ProseMirror'),rect=active.getBoundingClientRect();
       NativeAcceptance.press(rect.x+30,Math.max(rect.y+15,document.querySelector('.editor-pane').getBoundingClientRect().y+15),innerWidth,80);
       await until(()=>NativeAcceptance.keyboardVisible(),'actual Android software keyboard');await wait(1000);
       check('Native IME is visible',NativeAcceptance.keyboardVisible());
       const pane=document.querySelector('.editor-pane').getBoundingClientRect(),toolbar=document.querySelector('.format-toolbar').getBoundingClientRect();
-      checks.push({name:'Native keyboard viewport measurements',width:innerWidth,fullHeight,keyboardViewportHeight:innerHeight,editorHeight:pane.height,toolbar:toolbar.toJSON(),footer:document.querySelector('footer').getBoundingClientRect().toJSON(),imeGapCssPx:innerHeight-toolbar.bottom,nativeGeometry:NativeAcceptance.geometry(),nativeLayout:NativeAcceptance.layoutDiagnostics()});
+      checks.push({name:'Native keyboard viewport measurements',width:innerWidth,fullHeight,keyboardViewportHeight:innerHeight,editorHeight:pane.height,toolbar:toolbar.toJSON(),footer:footerRect().toJSON(),imeGapCssPx:innerHeight-toolbar.bottom,nativeGeometry:NativeAcceptance.geometry(),nativeLayout:NativeAcceptance.layoutDiagnostics()});
       NativeAcceptance.screenshot('ui-keyboard-observed');
       check('Keyboard reduces the real WebView viewport',innerHeight<fullHeight-80);
       check('Keyboard-resized editor retains a usable viewport',pane.height>=80&&pane.bottom<=innerHeight+1);
-      check('Formatting docks to the actual IME-resized viewport',Math.abs(toolbar.bottom-innerHeight)<=1&&toolbar.top>=pane.bottom-1);
-      check('Local and Git status remain above the keyboard',document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1);
+      check('Formatting docks to the actual IME-resized viewport',docked(toolbar)&&toolbar.top>=pane.bottom-1);
+      if(phone()){
+        const state=document.querySelector('.mobile-save-state');
+        check('Local and Git status remain above the keyboard',state?.dataset.state==='Saved'&&
+          state.getAttribute('aria-label')==='Local: Saved · Git: NotConfigured'&&state.getBoundingClientRect().bottom<=innerHeight+1);
+      }else check('Local and Git status remain above the keyboard',document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1);
       check('Mobile layout has no document-level horizontal overflow',document.documentElement.scrollWidth<=innerWidth);
       NativeAcceptance.screenshot('ui-keyboard-visible');NativeAcceptance.hideKeyboard();
       const after=await rpc('documents.load',{id});
@@ -139,40 +189,63 @@ void(async()=>{
       [...document.querySelectorAll('[role=tab]')].find(node=>node.title===primaryId).click();
       await until(()=>selected()===primaryId&&document.querySelector('.ProseMirror'),'primary page restored');
       const openSecond=async()=>{let select=document.querySelector('select[aria-label="Open beside"]');
-        if(!select.checkVisibility()){const summary=document.querySelector('.note-actions summary');if(!summary.parentElement.open)summary.click();select=await until(()=>{const menu=document.querySelector('select[aria-label="Open beside in menu"]');return menu?.checkVisibility()?menu:null;},'visible second pane command');}
-        select.value=secondaryId;select.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>document.querySelectorAll('.ProseMirror').length===2,'two real editable panes');};
+        if(!select?.checkVisibility()){const summary=document.querySelector('.note-actions summary');if(!summary.parentElement.open)summary.click();select=await until(()=>{const menu=document.querySelector('select[aria-label="Open beside in menu"]');return menu?.checkVisibility()?menu:null;},'visible second pane command');}
+        select.value=secondaryId;select.dispatchEvent(new Event('change',{bubbles:true}));await until(()=>document.querySelectorAll('.ProseMirror').length===2&&(!phone()||button('Save second pane')),'two real editable panes');};
       await openSecond();
-      const fullHeight=innerHeight,secondary=document.querySelector('.secondary-pane .ProseMirror');
+      const fullHeight=innerHeight,secondary=second();
       const paragraph=secondary.querySelector('p')??secondary;paragraph.scrollIntoView({block:'center'});await wait(400);
       const point=paragraph.getBoundingClientRect();NativeAcceptance.press(point.x+12,point.y+12,innerWidth,80);
       await until(()=>NativeAcceptance.keyboardVisible(),'actual software keyboard in second pane');await wait(1000);
       NativeAcceptance.paste('Secondary keyboard 中文 👩🏽‍💻');await until(()=>secondary.textContent.includes('Secondary keyboard 中文 👩🏽‍💻'),'native input in second pane');
       const panes=[...document.querySelectorAll('.editor-pane')].map(node=>({height:node.getBoundingClientRect().height})),workspace=document.querySelector('main');
       check('Two-pane keyboard actually reduces the WebView viewport',innerHeight<fullHeight-80&&NativeAcceptance.keyboardVisible());
-      check('Neither writing body collapses under the actual IME',panes.length===2&&panes.every(pane=>pane.height>=120));
-      check('Split workspace scrolls while its shell status remains visible',workspace.scrollHeight>workspace.clientHeight&&document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1);
+      if(phone()){
+        check('Two real mobile editors are mounted with one inactive slot',panes.length===2&&
+          document.querySelectorAll('.mobile-editor-slot[hidden] .ProseMirror').length===1);
+        check('Second writer retains at least 120px under the IME',secondary.closest('.editor-pane').getBoundingClientRect().height>=120);
+        check('Zero-scroll split workspace and status fit the IME viewport',workspace.scrollHeight<=workspace.clientHeight+1&&
+          document.querySelector('.mobile-save-state').getBoundingClientRect().bottom<=innerHeight+1&&
+          docked(document.querySelector('.format-toolbar').getBoundingClientRect()));
+      }else{
+        check('Neither writing body collapses under the actual IME',panes.length===2&&panes.every(pane=>pane.height>=120));
+        check('Split workspace scrolls while its shell status remains visible',workspace.scrollHeight>workspace.clientHeight&&document.querySelector('footer').getBoundingClientRect().bottom<=innerHeight+1);
+      }
+
       check('Split keyboard layout has no document-level horizontal overflow',document.documentElement.scrollWidth<=innerWidth);
       checks.push({name:'Actual two-pane IME geometry',width:innerWidth,toolbar:document.querySelector('.format-toolbar').getBoundingClientRect().toJSON(),imeGapCssPx:innerHeight-document.querySelector('.format-toolbar').getBoundingClientRect().bottom,fullHeight,keyboardViewportHeight:innerHeight,panes,scrollHeight:workspace.scrollHeight,clientHeight:workspace.clientHeight,nativeGeometry:NativeAcceptance.geometry(),nativeLayout:NativeAcceptance.layoutDiagnostics()});
       NativeAcceptance.screenshot('ui-two-pane-keyboard');
       const save=button('Save second pane');save.scrollIntoView({block:'center'});await wait(300);const saveRect=save.getBoundingClientRect();
       check('Second-pane save command is reachable above the IME',saveRect.top>=0&&saveRect.bottom<=innerHeight);
       NativeAcceptance.press(saveRect.x+saveRect.width/2,saveRect.y+saveRect.height/2,innerWidth,80);
-      await until(()=>document.querySelector('.secondary-pane [role=status]')?.textContent==='Local: Saved','second document durable save');
+      await until(savedSecondary,'second document durable save');
       const saved=await rpc('documents.load',{id:secondaryId});check('Second-pane Unicode and block IDs persist',saved.body.includes('Secondary keyboard 中文 👩🏽‍💻')&&saved.sidecar.blocks.some(block=>!block.deleted));
-      NativeAcceptance.hideKeyboard();click('Close second pane');await until(()=>!document.querySelector('.secondary-pane'),'second pane closed');
-      await openSecond();await until(()=>document.querySelector('.secondary-pane .ProseMirror')?.textContent.includes('Secondary keyboard 中文 👩🏽‍💻'),'second document reopened');
+      if(phone()){
+        click('First document');
+        const first=await until(()=>button('First document')?.getAttribute('aria-pressed')==='true'&&
+          document.querySelector('.mobile-editor-slot:not([hidden]) .ProseMirror'),'primary switched back');
+        const area=first.closest('.editor-pane');
+        const bounds=area.getBoundingClientRect();
+        NativeAcceptance.press(bounds.x+20,bounds.y+20,innerWidth,80);
+        await until(()=>NativeAcceptance.keyboardVisible()&&innerHeight<fullHeight-80,'IME in first writer');
+        await wait(500);
+        check('First writer retains at least 120px under the IME',area.getBoundingClientRect().height>=120);
+        click('Second document');
+        await until(()=>button('Close second pane')&&second()===secondary,'second writer retained on switch');
+      }
+      NativeAcceptance.hideKeyboard();click('Close second pane');await until(()=>!splitOpen(),'second pane closed');
+      await openSecond();await until(()=>second()?.textContent.includes('Secondary keyboard 中文 👩🏽‍💻'),'second document reopened');
       const restored=await rpc('documents.load',{id:secondaryId}),after=await rpc('documents.load',{id:primaryId});
       check('Reopening second pane preserves its exact source and identities',saved.body===restored.body&&JSON.stringify(saved.sidecar.blocks)===JSON.stringify(restored.sidecar.blocks));
       check('Split native writing preserves the primary source pair',before.body===after.body&&JSON.stringify(before.sidecar.blocks)===JSON.stringify(after.sidecar.blocks));
       click('Close second pane');await until(async()=>!(await rpc('workspace.get')).secondaryId,'single-page workspace persisted');
     }else if(phase==='smoke'){
-      if(document.querySelector('.secondary-pane')){click('Close second pane');await until(async()=>!(await rpc('workspace.get')).secondaryId,'single pane before smoke');}
+      if(splitOpen()){click('Close second pane');await until(async()=>!(await rpc('workspace.get')).secondaryId,'single pane before smoke');}
       const previous=document.querySelector('.milkdown .ProseMirror');await newNote();
       const editor=await until(()=>{const node=document.querySelector('.milkdown .ProseMirror');return node?.isConnected&&node!==previous?node:null;},'default-bundle editor');
       editor.scrollIntoView({block:'center'});await wait(500);const rect=editor.getBoundingClientRect();NativeAcceptance.press(rect.x+30,rect.y+15,innerWidth,80);await wait(500);
       NativeAcceptance.paste('Signed candidate 中文 👩🏽‍💻 — restart qualification');
       await until(()=>editor.textContent.includes('Signed candidate 中文 👩🏽‍💻'),'default-bundle native clipboard input');click('Save');
-      await until(()=>document.querySelector('footer [role=status]')?.textContent==='Local: Saved','candidate source saved');
+      await until(()=>savedPrimary(),'candidate source saved');
       const id=document.querySelector('[role=tab][aria-selected=true]').title,note=await rpc('documents.load',{id});
       check('Candidate Unicode source and block IDs saved',note.body.includes('Signed candidate 中文 👩🏽‍💻')&&note.sidecar.blocks.some(block=>!block.deleted));
       const data=await until(async()=>{const value=await rpc('plugins.storage.read',{pluginId:'official-calendar-stats'});return value?.objectIds['calendar-statistics']&&value.values.activations?value:null;},'official plugin persistence');
@@ -206,7 +279,7 @@ void(async()=>{
       NativeAcceptance.paste('Android 验收 👩🏽‍💻 — native clipboard paste');
       await until(()=>editor.textContent.includes('Android 验收'),'native clipboard input');
       check('Chinese and emoji native clipboard input',editor.textContent.includes('👩🏽‍💻'));
-      click('Save');await until(()=>document.querySelector('footer [role=status]')?.textContent==='Local: Saved','native save');
+      click('Save');await until(()=>savedPrimary(),'native save');
       const notes=await rpc('documents.list');check('Created note persisted through native bridge',notes.length>=1);
       const note=await rpc('documents.load',{id:notes[0].id});
       check('Unicode source persisted',note.body.includes('Android 验收 👩🏽‍💻'));
@@ -234,7 +307,7 @@ void(async()=>{
       checks.push({name:'Retained removed-plugin storage digest',sha256:NativeAcceptance.pluginStorageDigest()});
     }else if(phase==='clear'){
       const notes=await rpc('documents.list');check('Disposable clear fixture contains notes',notes.length>0);
-      click('Settings');await until(()=>document.querySelector('[role=dialog][aria-label=Settings]'),'settings');
+      await settings();await until(()=>document.querySelector('[role=dialog][aria-label=Settings]'),'settings');
       click('Clear Local GitPad+ Data');await until(()=>document.querySelector('[role=alertdialog]'),'clear preview');
       check('Clear preview reports the actual native note count',document.querySelector('[role=alertdialog]').textContent.includes(notes.length+' notes;'));
       NativeAcceptance.screenshot('clear-native-preview');click('Cancel');
@@ -250,7 +323,7 @@ void(async()=>{
       const previous=document.querySelector('.milkdown .ProseMirror');start=performance.now();NativeAcceptance.openUri('gitpadplus://note/'+fixture.longDocumentId);
       const editor=await until(()=>{const node=document.querySelector('.milkdown .ProseMirror');return node!==previous&&node?.isConnected&&document.querySelector('[role=tab][aria-selected=true]')?.title===fixture.longDocumentId&&node.querySelectorAll('p').length>=10000&&node.textContent.length>=150000?node:null;},'native long-document editor',360);
       const openLongDocumentMs=performance.now()-start;
-      await until(()=>document.querySelector('footer [role=status]')?.textContent==='Local: Saved','long-document identities saved',360);
+      await until(()=>savedPrimary(),'long-document identities saved',360);
       const source=await rpc('documents.load',{id:fixture.longDocumentId});
       check('Long document retains its 250000 UTF-16 source units',source.body.length===250000);
       check('Long-document block identities persisted',source.sidecar.blocks.filter(block=>!block.deleted).length>=10000);
@@ -267,11 +340,15 @@ void(async()=>{
       check('Android intent opens the requested document',editor.textContent.includes('Native features'));
       check('Callout rendered',!!editor.querySelector('blockquote[data-callout=note]'));
       check('Nested fold containers rendered',editor.querySelectorAll('details[data-gitpad-fold]').length===2);
+      await reveal('Block','Expand all');
       click('Expand all');check('Expand all opens nested folds',[...editor.querySelectorAll('details[data-gitpad-fold]')].every(node=>node.open));
+      await reveal('Block','Collapse all');
       click('Collapse all');check('Collapse all closes nested folds',[...editor.querySelectorAll('details[data-gitpad-fold]')].every(node=>!node.open));
+      await reveal('Block','Expand all');
       click('Expand all');
       await until(()=>[...editor.querySelectorAll('img')].some(image=>image.complete&&image.naturalWidth>0),'native image decoding');
       check('Imported image rendered from native vault',true);
+      await reveal('View','Source peek');
       click('Source peek');await until(()=>document.querySelector('textarea[aria-label="Original Markdown source"]'),'source peek');
       check('Source peek retains original heading',document.querySelector('textarea[aria-label="Original Markdown source"]').value.includes('## Native features'));click('Close peek');
       const paragraph=[...editor.querySelectorAll('p')].find(node=>node.textContent.startsWith('Selection quote'));
@@ -283,6 +360,7 @@ void(async()=>{
       await wait(300);
       check('Selection uses the current target editor',editor.isConnected);
       checks.push({name:'Selection before toolbar touch',quote:getSelection()?.toString(),focusedElement:document.activeElement?.tagName,editorSelection:editor.pmViewDesc?.view?.state.selection.toJSON()});
+      await reveal('Text','Bold');
       const bold=button('Bold');
       bold.scrollIntoView({block:'nearest',inline:'nearest'});
       const point=await until(()=>{
@@ -295,7 +373,7 @@ void(async()=>{
       NativeAcceptance.press(point.x,point.y,innerWidth,80);
       await until(()=>[...paragraph.querySelectorAll('strong')].some(node=>node.textContent==='quote 中文'),'native format touch applied to selected quote');
       check('Native formatting keeps the selected text and editor instance',editor.isConnected&&getSelection()?.toString()==='quote 中文');
-      check('Native formatting strip stays at the visible IME',NativeAcceptance.keyboardVisible()&&Math.abs(document.querySelector('.format-toolbar').getBoundingClientRect().bottom-innerHeight)<=1);
+      check('Native formatting strip stays at the visible IME',NativeAcceptance.keyboardVisible()&&docked(document.querySelector('.format-toolbar').getBoundingClientRect()));
 
       const touchPoint=async label=>{
         let previous;
@@ -341,8 +419,34 @@ void(async()=>{
       check('Selection anchor persisted to actual sidecar',loaded.sidecar.selections.some(anchor=>anchor.exact==='quote 中文'));
       const result=await rpc('documents.list',{search:'Native callout'});check('Native SQLite full-text search finds rich document',result.some(item=>item.id===note.header.id));
       NativeAcceptance.hideKeyboard();await wait(300);NativeAcceptance.screenshot('rich-folds-image-selection-native');
-      click('Settings');await until(()=>document.querySelector('[role=dialog][aria-label=Settings]'),'settings');
+      await settings();await until(()=>document.querySelector('[role=dialog][aria-label=Settings]'),'settings');
       const generated=phase==='features',label=generated?'Example command':'Official toolbar';
+      if(phone()){
+        // Settings and the editor are different destinations. Check the
+        // actual writing commands after each completed state transition.
+        const toggle=async expected=>{
+          const row=await until(()=>[...document.querySelectorAll('[role=dialog] label')].find(node=>node.textContent===label),'plugin entry');
+          const setting=row.querySelector('input');
+          check('Plugin switch starts in the opposite state '+expected,setting.checked!==expected);
+          setting.click();
+          await until(()=>!setting.disabled&&setting.checked===expected,'native plugin toggle applied');
+          click('Save settings');
+          await until(()=>!document.querySelector('dialog[open]'),'plugin settings saved');
+          await returnToWriting();
+          const group=generated?'More commands':'Text commands';
+          if(button(group)){
+            click(group);
+            await until(()=>document.querySelector('.command-panel'),'mobile toolbar opened');
+          }
+          const found=()=>[...document.querySelectorAll('.command-panel button')].some(node=>generated?
+            (node.getAttribute('aria-label')??node.textContent).startsWith('SDK '):node.getAttribute('aria-label')==='Bold');
+          if(expected)await until(found,'plugin command restored');
+          check(label+(expected?' reactivated':' commands disposed on disable'),found()===expected);
+        };
+        await toggle(false);
+        await settings();
+        await toggle(true);
+      }else{
       const example=[...document.querySelectorAll('[role=dialog] label')].find(node=>node.textContent===label);
       const command=()=>[...document.querySelectorAll('.format-toolbar button')].some(node=>generated?node.textContent.startsWith('SDK '):(node.getAttribute('aria-label')??node.textContent)==='Bold');
       example.querySelector('input').click();await until(()=>!command()&&!example.querySelector('input').disabled,'packaged plugin deactivation completed');
@@ -350,6 +454,7 @@ void(async()=>{
       await until(()=>command()&&!example.querySelector('input').disabled,'packaged plugin reactivation completed');
       check(label+' reactivated',true);click('Save settings');
       await until(()=>!document.querySelector('[role=dialog][aria-label=Settings]'),'settings saved');
+      }
       NativeAcceptance.screenshot('rich-native-settings-complete');
     }else if(['restart','recreate','resume'].includes(phase)){
       await until(()=>[...document.querySelectorAll('.format-toolbar button')].find(node=>node.textContent.startsWith('SDK ')),'generated plugin activation');

@@ -275,3 +275,28 @@ test('verifying a large index keeps mobile journal controls reachable',async({pa
   await expect(page.getByText(/Verifying index/)).toHaveCount(0);
   expect(await page.evaluate(()=>document.documentElement.scrollHeight<=innerHeight)).toBe(true);
 });
+
+test('phone layout exposes actual save state and the second writer can save from its toolbar',async({page,request})=>{
+  await page.setViewportSize({width:320,height:716});
+  const a=await call(request,'documents.create',{date:fixtureDate(),title:'First mobile'});
+  const b=await call(request,'documents.create',{date:fixtureDate(),title:'Second mobile'});
+  await page.goto('/');
+  await expect(page.locator('html')).toHaveAttribute('data-workspace-ready','true');
+  const day=await page.locator('.calendar button').first().boundingBox();
+  expect(day!.width).toBeGreaterThanOrEqual(44);
+  expect(day!.height).toBeGreaterThanOrEqual(44);
+  await page.getByRole('button',{name:'Notes',exact:true}).click();
+  await page.locator('.open-note').filter({hasText:a.header.title}).click();
+  await expect(page.locator('.mobile-save-state')).toHaveAttribute('aria-label','Local: Saved · Git: NotConfigured');
+  await page.getByLabel('Note actions',{exact:true}).click();
+  await page.getByLabel('Open beside in menu',{exact:true}).selectOption(b.header.id);
+  const active=page.locator('.mobile-editor-slot:not([hidden]) .ProseMirror');
+  await active.click();
+  await page.keyboard.insertText('Second writer 中文 👋');
+  const save=page.getByRole('button',{name:'Save second pane',exact:true});
+  await save.click();
+  await expect(page.locator('.mobile-save-state')).toHaveAttribute('data-state','Saved');
+  expect((await call(request,'documents.load',{id:b.header.id})).body).toContain('Second writer 中文 👋');
+  expect((await call(request,'documents.load',{id:a.header.id})).body).not.toContain('Second writer');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
