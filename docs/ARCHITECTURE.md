@@ -6,7 +6,7 @@ The portable Core groups domain identities, frontmatter, storage, index and prot
 
 Web modules separate the Markdown AST/source mapper, editor state/identity, anchors, RPC transport, plugin host and React shell. The SDK has no imports from host internals. Official plugins consume it like other trusted modules. Only reviewed packaged modules may execute in this alpha; capability wrappers do not sandbox JavaScript sharing the same realm.
 
-DocumentSession is a per-note single-writer queue. It snapshots edits, sends the previous acknowledged revision/hash, retains a newer buffer during delayed saves and reports errors without dropping content. Native requests are serialized at the WebView boundary. A timeout/cancellation cannot undo a committed native operation; reload before retrying uncertain writes.
+DocumentSession is a per-note single-writer queue. It snapshots edits, sends the previous acknowledged revision/hash, retains a newer buffer during delayed saves and reports errors without dropping content. The WebView admits at most two reads per group. Writes, plugin invocations, recovery and unknown calls are exclusive FIFO barriers. An interactive read can pass an image inside a group with at most three consecutive promotions. The vault gate still protects file operations. Only documents.search is replaceable while queued. Superseded requests receive an error with their own request ID. A timeout/cancellation cannot undo a committed native operation; reload before retrying uncertain writes.
 
 Block tracking traverses nested block nodes and persists structural paths in the sidecar. Invertible identity steps participate in actual ProseMirror history so Undo/Redo restores identities without a content-keyed cache; ordinary copies allocate fresh UUIDv7 IDs. Each rendered editor session owns a distinct DOM instance. Two distinct notes can be edited in separate panes; the workspace stores the secondary note ID. Recovery explicitly archives all conflicting inputs and any open editor buffer before applying selected Markdown. Portable/browser and native evidence are recorded separately.
 
@@ -50,6 +50,18 @@ both original files validate, the complete tombstone folder moves atomically
 under .gitpad/restored, and its index row is refreshed. The archive
 preserves the previous deletion transaction. Restoring a different source over
 an occupied identity raises a conflict and retains the source copies.
+
+## Image resolution
+
+The shell accepts exact content-addressed PNG, JPEG and GIF references only.
+Each mounted editor coalesces duplicate reads. Its LRU retains at most 256
+resolutions and 8 MiB of UTF-16 value storage. Native WebViews use a private
+same-origin resource prefix. Two asynchronous readers verify the length, content
+signature, SHA-256 and path before serving bytes. The handler never maps an
+asset directory. Responses disallow persistent caching. A failed read returns
+no image bytes. The protocol v1 compatibility path still accepts media.read,
+with the same validation. Decoded WebView pixel buffers and active DOM nodes
+are outside the resolution cache budget.
 
 ## Derived index and long-running storage tests
 

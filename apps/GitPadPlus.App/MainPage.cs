@@ -7,7 +7,7 @@ public sealed class MainPage : ContentPage
 {
     private readonly HybridWebView editor;
     private readonly Task<Bridge> bridge;
-    private readonly SemaphoreSlim requests = new(1, 1);
+    private readonly RequestQueue requests = new();
     private static readonly object vaultGate=new();
     private static VaultStore? sharedVault;
     private VaultStore? openedVault;
@@ -55,6 +55,8 @@ public sealed class MainPage : ContentPage
         });
         editor = new HybridWebView { HybridRoot = "wwwroot", DefaultFile = "index.html" };
         StartupTrace.Mark("webview.created");
+        var images = new ImageResources(vaultTask);
+        editor.WebResourceRequested += images.Handle;
         var attached=true;
         var ready=false;
         void ApplyTheme(){if(Volatile.Read(ref openedVault) is not { } vault||Application.Current is not { } app)return;app.UserAppTheme=vault.GetSettings().Theme switch{"light"=>AppTheme.Light,"dark"=>AppTheme.Dark,_=>AppTheme.Unspecified};
@@ -78,7 +80,7 @@ public sealed class MainPage : ContentPage
 #if WINDOWS
             saveMarkdown = (filename, bytes) => NativeFilePicker.SaveMarkdown(filename, bytes, Window, vault.Root);
 #endif
-            var created=new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick,saveMarkdown);
+            var created=new Bridge(vault,JsonSerializer.Deserialize(registry,DataJson.Default.PackagedPluginArray),NativeClipboard.ReadImage,NativeFilePicker.Pick,saveMarkdown) { ImagePrefix = images.Prefix };
             // Subscribe before the first RPC can observe Ready so the trace
             // mark and activation routing cannot race the opening task.
             created.StateChanged+=stateChanged;
@@ -100,24 +102,22 @@ public sealed class MainPage : ContentPage
                 return;
             }
             var queued = System.Diagnostics.Stopwatch.GetTimestamp();
-            await requests.WaitAsync();
-            try
+            var response = await requests.RunAsync(message, async lane =>
             {
-                var handler = await bridge;
-                var response = await Task.Run(() =>
+                var handler = await bridge.ConfigureAwait(false);
+                return await Task.Run(() =>
                 {
                     var start = System.Diagnostics.Stopwatch.GetTimestamp();
                     var result = handler.Handle(message);
-                    StartupTrace.Request(queued, start, message, result);
+                    StartupTrace.Request(queued, start, message, result, lane);
                     return result;
-                });
-                MainThread.BeginInvokeOnMainThread(() => {if(attached)editor.SendRawMessage(response);});
-            }
-            finally { requests.Release(); }
+                }).ConfigureAwait(false);
+            });
+            MainThread.BeginInvokeOnMainThread(() => {if(attached)editor.SendRawMessage(response);});
         };
         void Activate() => MainThread.BeginInvokeOnMainThread(()=>{if(attached&&ready&&ActivationRouter.Take() is string uri)editor.SendRawMessage(JsonSerializer.Serialize(new {type="navigate",uri}));});
         ActivationRouter.Changed+=Activate;
-        detach=()=>{attached=false;ActivationRouter.Changed-=Activate;if(bridge.IsCompletedSuccessfully)bridge.Result.StateChanged-=stateChanged;
+        detach=()=>{attached=false;editor.WebResourceRequested-=images.Handle;ActivationRouter.Changed-=Activate;if(bridge.IsCompletedSuccessfully)bridge.Result.StateChanged-=stateChanged;
 #if WINDOWS
             ExitDiagnostics.Record("detach.started");
             nativeFileDrop.Dispose();

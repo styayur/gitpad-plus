@@ -62,6 +62,7 @@ public partial class ProtocolJson : JsonSerializerContext;
 public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=null,Func<byte[]>? clipboardImage=null,Func<string,NativePickedFile?>? pickFile=null,Func<string,byte[],string?>? saveMarkdown=null)
 {
     public const int Version = 1;
+    public string? ImagePrefix { private get; init; }
     public bool HasUnsavedChanges { get; private set; }
     public event Action<string>? StateChanged;
     private readonly HashSet<string> activePlugins = [];
@@ -79,6 +80,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
     };
     private static T Get<T>(JsonElement value) => value.Deserialize<T>(Options) ?? throw new ArgumentException("Parameters are required.");
     private static JsonElement Element<T>(T value) => JsonSerializer.SerializeToElement(value, Options);
+    internal static RpcRequest Parse(string json) => JsonSerializer.Deserialize<RpcRequest>(json, Options) ?? throw new ArgumentException("Invalid request.");
     public string Handle(string json)
     {
         string id = "invalid";
@@ -86,7 +88,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
         try
         {
             if (json.Length > 24_000_000) throw new ArgumentException("Message exceeds limit.");
-            var request = JsonSerializer.Deserialize<RpcRequest>(json, Options) ?? throw new ArgumentException("Invalid request.");
+            var request = Parse(json);
             id = request.RequestId;
             method = request.Method;
             if (request.ProtocolVersion != Version || string.IsNullOrWhiteSpace(id) || id.Length > 100) throw new ArgumentException("Invalid protocol version or request ID.");
@@ -138,6 +140,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
                 StateChanged?.Invoke("Flushed");return Element(true);
             case "documents.page": return Element(store.Page(Get<PageQuery>(parameters)));
             case "calendar.month": return Element(store.Month(Get<MonthParams>(parameters).Month));
+            case "documents.search":
             case "documents.list":
             case "calendar.query":
                 var query = Get<QueryParams>(parameters);
@@ -177,11 +180,10 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "media.importClipboard":
                 if(clipboardImage is null)throw new InvalidOperationException("Native clipboard unavailable.");
                 return Element(store.ImportImage("clipboard",clipboardImage()));
+            case "media.prefix": return Element(ImagePrefix ?? "");
             case "media.read":
                 var relative = Get<ImagePathParams>(parameters).Path;
-                if (!System.Text.RegularExpressions.Regex.IsMatch(relative, @"^\.\./Assets/[a-f0-9]{64}\.(png|jpg|gif)$")) throw new UnauthorizedAccessException();
-                var extension = System.IO.Path.GetExtension(relative);
-                return Element("data:image/" + (extension == ".jpg" ? "jpeg" : extension.TrimStart('.')) + ";base64," + Convert.ToBase64String(File.ReadAllBytes(store.Safe("Assets", System.IO.Path.GetFileName(relative)))));
+                return Element("data:" + VaultStore.ImageType(relative) + ";base64," + Convert.ToBase64String(store.ReadImage(relative)));
             case "app.previewClear": return Element(store.PreviewClear(HasUnsavedChanges));
             case "app.clearLocalData":
                 store.Clear(Get<ClearParams>(parameters).Confirmation, HasUnsavedChanges);

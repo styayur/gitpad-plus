@@ -360,6 +360,28 @@ public sealed class VaultTests : IDisposable
         Assert.Equal(selection, saved.Sidecar.Selections.Single());
         Assert.Throws<ArgumentException>(() => store.Save(Edit(saved, "x", [block])));
     }
+    [Fact] public void MediaReadsRequireExactPathSignatureAndOriginalBytes()
+    {
+        var store = Store();
+        byte[] png = [137,80,78,71,13,10,26,10,1,2,3];
+        var path = store.ImportImage("test.png", png);
+        Assert.Equal(png, store.ReadImage(path));
+        foreach (var invalid in new[] { path + "\n", path + "?a", path + "/../test.png", path.Replace("Assets", "Journal"),
+            "https://example.invalid/" + path, "../Assets/%2F" + path, path.ToUpperInvariant() })
+            Assert.Throws<UnauthorizedAccessException>(() => store.ReadImage(invalid));
+        var file = store.Safe("Assets", Path.GetFileName(path));
+        png[^1] = 42;
+        File.WriteAllBytes(file, png);
+        Assert.Throws<RecoveryRequiredException>(() => store.ReadImage(path));
+        Assert.Equal(png, File.ReadAllBytes(file));
+        var response = new Bridge(store).Handle(JsonSerializer.Serialize(new
+        {
+            protocolVersion = 1, requestId = "corrupt", method = "media.read", @params = new { path }
+        }));
+        using var envelope = JsonDocument.Parse(response);
+        Assert.Equal("RecoveryRequired", envelope.RootElement.GetProperty("error").GetProperty("code").GetString());
+    }
+
     [Fact] public void ImagesAreDeduplicatedAndActiveContentRejected()
     {
         var store = Store(); byte[] png = [137,80,78,71,13,10,26,10,0];
