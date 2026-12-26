@@ -47,9 +47,9 @@ public sealed class MainPage : ContentPage
         // The WebView below is created in parallel instead of after it.
         var vaultTask=Task.Run(()=>{
             VaultStore vault;
-            lock(vaultGate){sharedVault??=new VaultStore(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
+            lock(vaultGate){sharedVault??=VaultStore.OpenMonitored(vaultPath,trustedPlatformBase:trustedBase);if(sharedVault.Root!=vaultPath)throw new InvalidOperationException("The process already owns a different vault.");vault=sharedVault;}
             Volatile.Write(ref openedVault,vault);
-            StartupTrace.Mark("index.ready");
+            StartupTrace.Mark("index.open");
             StartupTrace.Mark("vault.ready");
             return vault;
         });
@@ -59,6 +59,25 @@ public sealed class MainPage : ContentPage
         editor.WebResourceRequested += images.Handle;
         var attached=true;
         var ready=false;
+        VaultStore.IndexMonitor? monitor=null;
+        void StartMonitoring()
+        {
+            if (monitor != null || Volatile.Read(ref openedVault) is not { } store) return;
+            monitor = new(store, (state, count, total, changed) =>
+            {
+                MainThread.BeginInvokeOnMainThread(() =>
+                {
+                    if (!attached || monitor is null) return;
+                    if (state is "ready" or "polling") StartupTrace.Mark("index.ready");
+                    editor.SendRawMessage(JsonSerializer.Serialize(new {type="index-state",state,count,total,changed}));
+                });
+            });
+        }
+        void StopMonitoring()
+        {
+            if (monitor is not null) _ = monitor.DisposeAsync();
+            monitor = null;
+        }
         void ApplyTheme(){if(Volatile.Read(ref openedVault) is not { } vault||Application.Current is not { } app)return;app.UserAppTheme=vault.GetSettings().Theme switch{"light"=>AppTheme.Light,"dark"=>AppTheme.Dark,_=>AppTheme.Unspecified};
 #if WINDOWS
             appearance?.Refresh();
@@ -67,12 +86,12 @@ public sealed class MainPage : ContentPage
             MainActivity.UpdateSystemBars();
 #endif
         }
-        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Visible")StartupTrace.Mark("app.visible");else if(state=="Ready"){ready=true;StartupTrace.Mark("workspace.restored");StartupTrace.Mark("app.ready");Activate();
+        Action<string> stateChanged=state => MainThread.BeginInvokeOnMainThread(() => {if(!attached)return;if(state=="Visible")StartupTrace.Mark("app.visible");else if(state=="Ready"){ready=true;StartupTrace.Mark("workspace.restored");StartupTrace.Mark("app.ready");Activate();StartMonitoring();
 #if WINDOWS
             appearanceReady=true;
             appearance?.Refresh();
 #endif
-        }else if(state=="Flushed")Flushed?.Invoke();else if(state=="EditorReady")StartupTrace.Mark("editor.ready");else if(state=="Settings")ApplyTheme();});
+        }else if(state=="Cleared")StopMonitoring();else if(state=="CheckIndex")monitor?.Invalidate();else if(state=="Flushed")Flushed?.Invoke();else if(state=="EditorReady")StartupTrace.Mark("editor.ready");else if(state=="Settings")ApplyTheme();});
         bridge=Task.Run(()=>{
             var vault=vaultTask.GetAwaiter().GetResult();
             using var registry=typeof(MainPage).Assembly.GetManifestResourceStream("GitPadPlus.PackagedPlugins.json")??throw new InvalidOperationException("Packaged plugin registry missing.");
@@ -117,7 +136,7 @@ public sealed class MainPage : ContentPage
         };
         void Activate() => MainThread.BeginInvokeOnMainThread(()=>{if(attached&&ready&&ActivationRouter.Take() is string uri)editor.SendRawMessage(JsonSerializer.Serialize(new {type="navigate",uri}));});
         ActivationRouter.Changed+=Activate;
-        detach=()=>{attached=false;editor.WebResourceRequested-=images.Handle;ActivationRouter.Changed-=Activate;if(bridge.IsCompletedSuccessfully)bridge.Result.StateChanged-=stateChanged;
+        detach=()=>{attached=false;StopMonitoring();editor.WebResourceRequested-=images.Handle;ActivationRouter.Changed-=Activate;if(bridge.IsCompletedSuccessfully)bridge.Result.StateChanged-=stateChanged;
 #if WINDOWS
             ExitDiagnostics.Record("detach.started");
             nativeFileDrop.Dispose();

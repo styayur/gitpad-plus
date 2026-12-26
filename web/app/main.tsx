@@ -89,6 +89,7 @@ function App() {
     }catch{/* Other native messages are handled by their own listeners. */}};
     window.addEventListener('HybridWebViewMessageReceived',appearance);return()=>window.removeEventListener('HybridWebViewMessageReceived',appearance);
   },[]);
+  const [indexStatus,setIndexStatus]=useState(!import.meta.env.DEV && window.HybridWebView ? 'Verifying index · results may change' : '');
   const currentSearch = useRef(search);
   currentSearch.current = search;
   const pendingQuery = useRef<AbortController | null>(null);
@@ -250,10 +251,25 @@ function App() {
     })().catch(error);
     const key=(event:KeyboardEvent)=>{if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='s'){event.preventDefault();void flush().catch(error);}};
     const before=(event:BeforeUnloadEvent)=>{if(sessionRef.current?.dirty||secondaryRef.current?.dirty){event.preventDefault();}};
-    const visible=()=>{if(document.visibilityState==='hidden')void flush().catch(error);};
+    const visible=()=>{
+      if (document.visibilityState==='hidden') void flush().catch(error);
+      else if (window.HybridWebView) void rpc.call('index.check').catch(error);
+    };
     const reopen=()=>{const current=sessionRef.current;if(current)void open(current.note.header.id);};
     const navigate=(event:Event)=>{void navigateLink((event as CustomEvent<string>).detail);};
-    const native=(event:Event)=>{try{const message=JSON.parse((event as CustomEvent<{message:string}>).detail.message);if(message.type==='native-date'){setDate(message.date);setMonth(new Date(Number(message.date.slice(0,4)),Number(message.date.slice(5,7))-1,1));};if(message.type==='navigate')void navigateLink(message.uri);if(message.type==='flush')void flush().then(()=>rpc.call('app.flushed')).catch(error);}catch{/* RPC responses handled by transport. */}};
+    const native=(event:Event)=>{try{const message=JSON.parse((event as CustomEvent<{message:string}>).detail.message);
+      if(message.type==='index-state'){
+        const progress = message.total ? ' '+message.count+'/'+message.total : '';
+        setIndexStatus(message.state==='ready' ? '' : message.state==='checking'
+          ? 'Verifying index'+progress+' · results may change'
+          : message.state==='polling' ? 'Periodic checks · results may be stale' : 'Index incomplete · check recovery');
+        if(message.changed){
+          void refresh().catch(error);
+          void rpc.call<typeof issues>('recovery.current').then(setIssues).catch(error);
+          publishChange(['index']);
+        }
+      }
+      if(message.type==='native-date'){setDate(message.date);setMonth(new Date(Number(message.date.slice(0,4)),Number(message.date.slice(5,7))-1,1));};if(message.type==='navigate')void navigateLink(message.uri);if(message.type==='flush')void flush().then(()=>rpc.call('app.flushed')).catch(error);}catch{/* RPC responses handled by transport. */}};
     window.addEventListener('keydown',key);window.addEventListener('beforeunload',before);document.addEventListener('visibilitychange',visible);window.addEventListener('gitpad-reopen',reopen);window.addEventListener('gitpad-navigate',navigate);window.addEventListener('HybridWebViewMessageReceived',native);
     return()=>{alive=false;cancelAnimationFrame(frame);pendingQuery.current?.abort();window.removeEventListener('keydown',key);window.removeEventListener('beforeunload',before);document.removeEventListener('visibilitychange',visible);window.removeEventListener('gitpad-reopen',reopen);window.removeEventListener('gitpad-navigate',navigate);window.removeEventListener('HybridWebViewMessageReceived',native);void host.dispose();sessionRef.current?.dispose();secondaryRef.current?.dispose();};
   },[]);
@@ -367,6 +383,7 @@ function App() {
       </>}
     </header>
     <main className="mobile-body" id="writing-workspace" aria-label="Writing workspace" inert={recovery||recyclingNote?true:undefined}>
+      {indexStatus&&mobileView!=='write'&&<div className="mobile-index" role="status">{indexStatus}</div>}
       {mobileView==='calendar'&&<div className="mobile-page calendar-page">
         <div className="month"><h2>{month.toLocaleDateString(undefined,{month:'long',year:'numeric'})}</h2><div><button className="icon-button" aria-label="Previous month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()-1,1))}>‹</button><button className="icon-button" aria-label="Next month" onClick={()=>setMonth(new Date(month.getFullYear(),month.getMonth()+1,1))}>›</button></div></div>
         {calendarGrid}
@@ -422,7 +439,7 @@ function App() {
       <Suspense fallback={<div className="editor-loading" role="status">Loading editor…</div>}><Editor key={session.instanceId+':'+editorKey} session={session} settings={settings} handle={value=>{editor.current=value;if(value&&pendingNavigation.current){setMessage(value.navigate(pendingNavigation.current));pendingNavigation.current=null;}}} upload={upload} imageUrl={imageUrl} pasteImage={()=>rpc.call<string>('media.importClipboard')} pickImage={pickImage}/></Suspense></section>:<section className="primary-pane" aria-label="First document pane">{welcome}</section>}
       {secondary&&<section className="secondary-pane" aria-label="Second document pane"><div className="note-heading"><input aria-label="Second note title" value={secondary.title} onChange={e=>secondary.rename(e.target.value)}/><span role="status">Local: {secondary.state}</span><button className="secondary-bold" onClick={()=>secondaryEditor.current?.command('bold')}>Bold in second pane</button><button className="secondary-save" aria-label="Save second pane" onClick={()=>void secondary.flush().catch(error)}><Icon name="save"/><span>Save second pane</span></button><button className="secondary-close" aria-label="Close second pane" onClick={closeSecondary}><span>Close second pane</span><b aria-hidden="true">×</b></button></div><Suspense fallback={<div className="editor-loading" role="status">Loading editor…</div>}><Editor key={secondary.instanceId+':'+editorKey} session={secondary} settings={settings} handle={value=>{secondaryEditor.current=value;}} upload={upload} imageUrl={imageUrl} pasteImage={()=>rpc.call<string>('media.importClipboard')} pickImage={pickImage}/></Suspense></section>}
     </main></div>
-    {!isMobile&&<footer><span className="local-state" data-state={session?.state??'Saved'} role="status">Local: {session?.state??'Saved'}</span><span className="git-state">Git: NotConfigured</span><span>{session?.error}</span></footer>}
+    {!isMobile&&<footer><span className="local-state" data-state={session?.state??'Saved'} role="status">Local: {session?.state??'Saved'}</span><span className="git-state">Git: NotConfigured</span>{indexStatus&&<span role="status">{indexStatus}</span>}<span>{session?.error}</span></footer>}
   </>}
     {undoId&&<div className="trash-snackbar" role="status">Moved to trash<button onClick={()=>void restore(undoId)}>Undo</button></div>}
     {trash&&<Modal label="Trash" onClose={()=>{setTrash(null);setTrashError('');}}><h2>Trash</h2>{trashError&&<p role="alert" className="dialog-error">{trashError}</p>}{trash.length===0?<p>Trash is empty.</p>:trash.map(note=><div key={note.id} className="trash-entry"><strong>{note.title||'Untitled'}</strong><time dateTime={note.date}>{note.date}</time><button onClick={()=>void restore(note.id)}>Restore {note.title||'Untitled'}</button></div>)}<button onClick={()=>{setTrash(null);setTrashError('');}}>Close trash</button></Modal>}

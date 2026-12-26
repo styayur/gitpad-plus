@@ -222,6 +222,7 @@ nav[aria-label=Notes] .open-note{position:relative;background:var(--journal-canv
   .mobile-save-state{font-size:11px;color:var(--ink-meta);white-space:nowrap}
   .mobile-save-state[data-state=SaveError]{color:var(--notice-danger)}
   .mobile-body{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;background:var(--page-paper);border-radius:0}
+  .mobile-index{flex:none;padding:2px 16px;color:var(--ink-meta);font-size:12px;line-height:16px}
   .mobile-page{flex:1;min-height:0;display:flex;flex-direction:column;overflow:hidden;padding:0 16px}
   .calendar-page .month{margin:8px 0 0}
   .calendar-page .month h2{font-size:17px}
