@@ -31,6 +31,8 @@ run(join(tools, 'd8'), ['--lib', android, '--min-api', '26', '--output', join(ou
 run(join(tools, 'aapt2'), ['link', '-I', android, '--manifest', 'tests/android/AndroidManifest.xml', '-o', join(out, 'unsigned.apk')]);
 run(join(java, 'jar'), ['uf', join(out, 'unsigned.apk'), '-C', out, 'assets', '-C', join(out, 'dex'), 'classes.dex']);
 run(join(tools, 'zipalign'), ['-f', '4', join(out, 'unsigned.apk'), join(out, 'aligned.apk')]);
+// The hosted signer runs as a separate protected step after source revalidation.
+if (process.argv[2] === '--unsigned') process.exit(0);
 const apk = join(out, 'GitPadPlus-Acceptance-Tests.apk');
 const signer = ['-jar', join(tools, 'lib/apksigner.jar')];
 run(join(java, 'java'), [...signer, 'sign', '--ks', process.env.GITPAD_ANDROID_KEY_PATH, '--ks-key-alias', 'gitpadplus-release', '--ks-pass', 'env:GITPAD_ANDROID_PASSWORD', '--key-pass', 'env:GITPAD_ANDROID_PASSWORD', '--out', apk, join(out, 'aligned.apk')]);
