@@ -503,13 +503,28 @@ public sealed partial class VaultStore
     public DayCount[] Month(string month)
     {
         ValidateDate(month + "-01");
+        return CountDays(month + "-01", month + "-31");
+    }
+
+    internal DayCount[] CalendarCounts(string? date)
+    {
+        ValidateDate(date);
+        return CountDays(date, date);
+    }
+
+    private DayCount[] CountDays(string? from, string? through)
+    {
         lock (gate)
         {
             using var connection = Connect();
             using var command = connection.CreateCommand();
-            command.CommandText = "SELECT date,COUNT(*) FROM notes WHERE date BETWEEN $from AND $through GROUP BY date ORDER BY date";
-            command.Parameters.AddWithValue("$from", month + "-01");
-            command.Parameters.AddWithValue("$through", month + "-31");
+            command.CommandText = "SELECT date,COUNT(*) FROM notes" +
+                (from is null ? "" : " WHERE date BETWEEN $from AND $through") + " GROUP BY date ORDER BY date";
+            if (from is not null)
+            {
+                command.Parameters.AddWithValue("$from", from);
+                command.Parameters.AddWithValue("$through", through);
+            }
             using var reader = command.ExecuteReader();
             var results = new List<DayCount>();
             while (reader.Read()) results.Add(new(reader.GetString(0), reader.GetInt32(1)));

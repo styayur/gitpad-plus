@@ -137,6 +137,7 @@ function App() {
     finally { if (pendingQuery.current === query) pendingQuery.current = null; }
   };
   if(!hostRef.current) hostRef.current=new PluginHost({
+    queryCalendarCounts: (day, pluginId) => rpc.call('plugins.invoke',{pluginId,method:'calendar.query',params:{date:day??null,countsOnly:true}}),
     queryCalendar: (day, pluginId) => rpc.call('plugins.invoke',{pluginId,method:'calendar.query',params:{date:day??null}}),
     readDocument: (id, pluginId) => rpc.call('plugins.invoke',{pluginId,method:'documents.load',params:{id}}),
     editDocument: async () => { throw new Error('No bundled plugin has write permission'); },
