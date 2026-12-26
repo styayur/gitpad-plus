@@ -300,3 +300,32 @@ test('phone layout exposes actual save state and the second writer can save from
   expect((await call(request,'documents.load',{id:a.header.id})).body).not.toContain('Second writer');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
 });
+
+test('resizing a live writer keeps the edited pane and its pending Markdown',async({page,request})=>{
+  await page.setViewportSize({width:1440,height:800});
+  const b=await call(request,'documents.create',{date:fixtureDate(),title:'Side writer'});
+  await page.goto('/');
+  await page.getByRole('button',{name:'New note',exact:true}).click();
+  const primary=page.locator('.primary-pane .ProseMirror');
+  await primary.click();
+  const first=await page.getByRole('tab',{selected:true}).getAttribute('title');
+  await page.keyboard.insertText('First 调整窗口');
+  const active=page.locator('.mobile-editor-slot:not([hidden]) .ProseMirror');
+  await page.setViewportSize({width:660,height:680});
+  await expect(active).toHaveText('First 调整窗口');
+  await page.setViewportSize({width:1440,height:800});
+  await expect(primary).toHaveText('First 调整窗口');
+  await page.getByRole('combobox',{name:'Open beside',exact:true}).selectOption(b.header.id);
+  const other=page.locator('.secondary-pane .ProseMirror');
+  await other.click();
+  await page.keyboard.insertText('Second ✨');
+  await page.setViewportSize({width:660,height:680});
+  await expect(active).toHaveText('Second ✨');
+  await page.getByRole('button',{name:'Save second pane',exact:true}).click();
+  await expect(page.locator('.mobile-save-state')).toHaveAttribute('data-state','Saved');
+  await page.setViewportSize({width:1440,height:800});
+  await expect(other).toHaveText('Second ✨');
+  await expect(primary).toHaveText('First 调整窗口');
+  expect((await call(request,'documents.load',{id:first})).body).toContain('First 调整窗口');
+  expect((await call(request,'documents.load',{id:b.header.id})).body).toContain('Second ✨');
+});
