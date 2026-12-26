@@ -37,6 +37,18 @@ async function action(name){await page.getByLabel('Note actions',{exact:true}).c
 async function launch(binary=exe,vaultRoot=vault,browserProfile=profile){
   activeProfile=browserProfile;
   const server=createServer();await new Promise(done=>server.listen(0,'127.0.0.1',done));const port=server.address().port;await new Promise(done=>server.close(done));
+  const scoped=process.env.GITPAD_HOSTED_QUALIFICATION==='1';
+  const configure=action=>execFileSync('pwsh.exe',['-NoProfile','-NonInteractive','-File',
+    resolve('tests/windows/hosted-webview.ps1'),'-Action',action,'-TestProfile',browserProfile,'-Port',String(port)],
+    {windowsHide:true,timeout:20000,stdio:'inherit'});
+  if(scoped)configure('Apply');
+  try {
+    await connect(binary,vaultRoot,browserProfile,port);
+  } finally {
+    if(scoped)configure('Clear');
+  }
+}
+async function connect(binary,vaultRoot,browserProfile,port){
   child=spawn(binary,[],{cwd:dirname(binary),env:{...process.env,GITPAD_ACCEPTANCE_VAULT:vaultRoot,WEBVIEW2_USER_DATA_FOLDER:browserProfile,WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS:`--remote-debugging-port=${port} --remote-debugging-address=127.0.0.1`},stdio:'ignore'});
   child.on('error',error=>writeFileSync(join(out,'process-error.txt'),String(error)));
   // WebView may open its local port before it can answer the full CDP

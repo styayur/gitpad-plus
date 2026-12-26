@@ -68,6 +68,8 @@ jobs:
         run: ./scripts/ensure-hosted-webview.ps1
       - name: Qualify a fresh Windows ZIP with the public Alpha.2 vault format
         if: inputs.qualify_windows
+        env:
+          GITPAD_HOSTED_QUALIFICATION: '1'
         shell: pwsh
         run: |
           $package=Join-Path $env:RUNNER_TEMP 'gitpad-windows-package'
