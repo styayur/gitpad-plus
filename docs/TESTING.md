@@ -163,3 +163,16 @@ and checks the runtime registration again. The ZIP and application have no
 installer or network dependency for this check. A CDP connection failure
 retains response categories and profile-scoped process counts without
 including command lines or WebView profile contents.
+
+### Hosted Windows WebView qualification
+
+The dispatched Windows migration test runs on a disposable GitHub-hosted
+machine. [Elevated WebView2 hosts](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/security)
+can ignore user-level runtime settings. The hosted qualification step uses
+[application-specific WebView2 settings](https://learn.microsoft.com/en-us/microsoft-edge/webview2/reference/win32/webview2-idl)
+for GitPadPlus.App.exe only, with a loopback test port and one of three
+disposable profile paths. Existing policies cause a failure. Each handshake
+clears its temporary values even on error. The normal local harness still
+passes process environment variables and never writes the registry.
+A working CDP endpoint is only a precondition. Every application, migration,
+integrity and close check must independently pass.
