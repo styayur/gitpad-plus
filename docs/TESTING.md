@@ -144,3 +144,22 @@ and file checks it uses SetWindowPos on its own process for 1120, 660 and
 pixel ratio, requires both desktop and mobile layouts, and checks the visible
 editor and saved text. It never changes the display scale. Coverage is limited
 to the actual DPI of the monitor used. A multi-monitor change needs its own test.
+
+For observed tab backgrounding install the pinned browser with
+`pnpm exec playwright install --no-shell chromium` and append `tabs` after
+the duration. This selects full Chromium's headless mode. The run fails if
+the inactive writer is never hidden by an actual tab switch, or if returning
+to it does not emit a visible transition. Samples include live and browser
+DOM counters. A separate final reading after collection is recorded outside
+the measured loop. Keep both the original and collected samples. This probe
+does not qualify Android activity recreation or OS reclaim.
+
+The hosted Windows migration dispatch checks the machine and user Evergreen
+registrations before starting the archived Alpha.2 binary. Only a dispatched
+GitHub-hosted Windows runner can run the provisioning script. If absent it
+uses the [Microsoft WebView2 bootstrapper](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution),
+verifies its Authenticode publisher and signature, logs the installer SHA-256
+and checks the runtime registration again. The ZIP and application have no
+installer or network dependency for this check. A CDP connection failure
+retains response categories and profile-scoped process counts without
+including command lines or WebView profile contents.

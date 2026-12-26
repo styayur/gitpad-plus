@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Run against built assets in Chromium. A test-only shim forwards the native
 // envelope to the Release DevHost, never to a user's application or vault.
+import {writerTabs} from './writer-tabs.mjs';
 import {exerciseWriters} from './exercise-writers.mjs';
 import { distribution, measureInput } from './input-probe.mjs';
 import { chromium } from '@playwright/test';
@@ -17,6 +18,8 @@ const [directory, scenario, repetitions = '31', bundle = 'web-dist',
   generator = 'tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll'] = process.argv.slice(2);
 const count = Number(repetitions);
 const seconds = Number(process.argv[8]??0);
+const tabs=process.argv[9]==='tabs';
+if((tabs&&!seconds)||(process.argv[9]&&!tabs))throw Error('Use tabs only with a dual-writer duration');
 if(!Number.isInteger(seconds)||seconds<0||seconds>604800||(seconds&&scenario!=='dual'))throw Error('Soak requires dual and 1..604800 seconds');
 if (!directory || existsSync(directory) || !Number.isInteger(count) || count < 1 || count > 10000)
   throw Error('Expected a new directory, scenario and optional positive sample count, bundle, host and generator paths');
@@ -45,8 +48,8 @@ try {
     await sleep(100);
   }
   if (!(await fetch(origin+'/health')).ok) throw Error('Release DevHost unavailable');
-  browser = await chromium.launch();
-  const env = {scenario, count, scope:'Chromium + production bundle + Release loopback Core. Keydown to post-rAF task after DOM input, a paint proxy. Excludes hardware input and compositor presentation.',
+  browser = await chromium.launch(tabs?{channel:'chromium'}:{});
+  const env = {scenario, count, tabs, scope:'Chromium + production bundle + Release loopback Core. Keydown to post-rAF task after DOM input, a paint proxy. Excludes hardware input and compositor presentation.',
     os: [platform(), release()], cpu: cpus()[0].model, memory:totalmem(), browser:browser.version(), node:process.version,
     host:hash(host), core:hash(resolve(host,'../GitPadPlus.Core.dll')), generator:hash(generator), index:hash(join(root,'index.html')),
     timestamp:new Date().toISOString()};
@@ -56,7 +59,7 @@ try {
   page.setDefaultTimeout(120000);
   const errors=[];
   page.on('pageerror',e=>errors.push(e.message));
-  await page.exposeFunction('testBridge', async body => {
+  const bridge=async body => {
     const {method} = JSON.parse(body);
     const t = performance.now();
     const response = await fetch(origin+'/rpc',{method:'POST',headers:{'Content-Type':'application/json'},body});
@@ -67,7 +70,8 @@ try {
     record({method, elapsed:performance.now()-t, sent:Buffer.byteLength(body), received:Buffer.byteLength(reply), failed});
     stats[method] = (stats[method]??0)+1;
     return reply;
-  });
+  };
+  await page.exposeFunction('testBridge',bridge);
   await page.route('**/*', async route => {
     const url = new URL(route.request().url());
     if (url.origin!==origin) return route.abort();
@@ -84,8 +88,10 @@ try {
   await page.goto(origin);
   await page.waitForFunction(()=>document.documentElement.dataset.workspaceReady==='true');
   const {startupCalls,written,latency}=await measureInput({page,scenario,count,record,vault,start,errors,stats});
-  const soak = seconds ? await exerciseWriters({page,vault,seconds,record,errors}) : undefined;
   const commits = await page.evaluate(() => window.__foundationCommits);
+  if(tabs)await context.close();
+  const driver=tabs?await writerTabs({browser,root,origin,bridge,errors}):undefined;
+  const soak = seconds ? await exerciseWriters({page,vault,seconds,record,errors,driver}) : undefined;
   if (commits !== undefined) {
     if (!commits.length) throw Error('Empty React profile');
     writeFileSync(join(out,'commits.json'),JSON.stringify(commits,null,2));
