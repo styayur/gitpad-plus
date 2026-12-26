@@ -315,8 +315,9 @@ jobs:
           test "$(cat test-source.txt)" = "$GITHUB_SHA"
           sha256sum --strict --check test-sha256.txt
           "$ANDROID_HOME/build-tools/37.0.0/apksigner" verify --verbose --print-certs GitPadPlus-Acceptance-Tests.apk > signature.log
-          test "$(grep -c '^Signer #[0-9]* certificate SHA-256 digest:' signature.log)" = 1
-          grep -Fx "Signer #1 certificate SHA-256 digest: $GITPAD_ANDROID_CERTIFICATE_SHA256" signature.log
+          grep -Fx 'Number of signers: 1' signature.log
+          test "$(grep -c 'certificate SHA-256 digest:' signature.log)" = 1
+          grep -Fx "V3.0 Signer: certificate SHA-256 digest: $GITPAD_ANDROID_CERTIFICATE_SHA256" signature.log
       - name: Fetch the immutable prior alpha for signed upgrade acceptance
         run: |
           curl --fail --location --retry 2 --max-time 180 'https://github.com/styayur/gitpad-plus/releases/download/v0.1.0-alpha.2/GitPadPlus-Android-Release.apk' -o artifacts/android/alpha2-baseline.apk
