@@ -34,6 +34,16 @@ jobs:
         run: |
           dotnet restore tests/dotnet/GitPadPlus.Core.Tests.csproj --locked-mode
           dotnet test tests/dotnet/GitPadPlus.Core.Tests.csproj --no-restore -c Release --logger 'trx;LogFileName=core.trx' --results-directory artifacts/dotnet
+      - name: Verify deterministic fixtures and durable Core benchmark invariants
+        run: |
+          dotnet restore tools/GitPadPlus.Benchmarks --locked-mode
+          dotnet build tools/GitPadPlus.Benchmarks -c Release --no-restore
+          bench=tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll
+          dotnet "$bench" --fixture "$RUNNER_TEMP/anchor-seed" anchors
+          dotnet "$bench" --verify-fixture "$RUNNER_TEMP/anchor-seed" anchors
+          dotnet "$bench" --foundation "$RUNNER_TEMP/sample" 100 5
+          mkdir -p artifacts/performance
+          cp "$RUNNER_TEMP/sample/"{fixture.json,environment.json,raw.jsonl,summary.json} artifacts/performance/
       - name: Browser integration with real file storage
         run: |
           pnpm exec playwright install --with-deps chromium --only-shell
