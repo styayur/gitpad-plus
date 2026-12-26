@@ -11,6 +11,10 @@ public record CreateParams(string Date, string Title);
 public record IdParams(Guid Id);
 public record DeleteParams(Guid Id, long Revision);
 public record QueryParams(string? Date = null, string? Search = null);
+public record NoteCursor(string Date, Guid Id);
+public record PageQuery(int Limit, string? From = null, string? Through = null, string? Search = null, NoteCursor? After = null);
+public record MonthParams(string Month);
+public record DayCount(string Date, int Count);
 public record ClearParams(string Confirmation);
 public record ImageParams(string Filename, string Base64);
 public record ImagePathParams(string Path);
@@ -31,6 +35,9 @@ public record ResolveAnchorParams(Guid DocumentId, Guid SelectionId, string Rend
 [JsonSerializable(typeof(IdParams))]
 [JsonSerializable(typeof(DeleteParams))]
 [JsonSerializable(typeof(QueryParams))]
+[JsonSerializable(typeof(PageQuery))]
+[JsonSerializable(typeof(MonthParams))]
+[JsonSerializable(typeof(DayCount[]))]
 [JsonSerializable(typeof(ClearParams))]
 [JsonSerializable(typeof(ImageParams))]
 [JsonSerializable(typeof(ImagePathParams))]
@@ -129,6 +136,8 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "app.flushed":
                 if(HasUnsavedChanges)throw new InvalidOperationException("Unsaved changes remain.");
                 StateChanged?.Invoke("Flushed");return Element(true);
+            case "documents.page": return Element(store.Page(Get<PageQuery>(parameters)));
+            case "calendar.month": return Element(store.Month(Get<MonthParams>(parameters).Month));
             case "documents.list":
             case "calendar.query":
                 var query = Get<QueryParams>(parameters);
@@ -159,7 +168,7 @@ public sealed class Bridge(VaultStore store,PackagedPlugin[]? packagedPlugins=nu
             case "workspace.save": return Element(store.SetWorkspace(Get<WorkspaceState>(parameters)));
             case "git.status": return Element(new GitStatus());
             case "recovery.snapshot": return Element(store.StartupIssues());
-            case "recovery.list": store.RefreshIndex(); return Element(store.RecoveryIssues.ToArray());
+            case "recovery.list": store.RefreshIndex(verifyContents: true); return Element(store.RecoveryIssues.ToArray());
             case "recovery.inspect": return Element(store.InspectRecovery(Get<IdParams>(parameters).Id));
             case "recovery.reconcile": return Element(store.Reconcile(Get<ReconcileRequest>(parameters)));
             case "media.import":
