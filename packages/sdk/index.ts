@@ -9,6 +9,8 @@ export interface PluginContext {
   registerCommand(command: Command): Disposable;
   decorateCalendar(decoration: CalendarDecoration): Disposable;
   registerView(id: string, render: (container: HTMLElement) => Disposable): Disposable;
+  /** Optional on API v1 hosts. Uses the same calendar.read capability. */
+  queryCalendarCounts?(date?: string): Promise<{date: string; count: number}[]>;
   queryCalendar(date?: string): Promise<{id: string; date: string; title: string}[]>;
   readDocument(id: string): Promise<{body: string}>;
   editDocument(id: string, body: string): Promise<void>;

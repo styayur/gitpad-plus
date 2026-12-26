@@ -29,12 +29,16 @@ return definePlugin({
           const day = pending.values().next().value!;
           pending.delete(day);
           const current = generation;
-          const notes = await api.queryCalendar(day || undefined);
+          const counts = new Map<string, number>();
+          if (api.queryCalendarCounts) {
+            for (const row of await api.queryCalendarCounts(day || undefined)) counts.set(row.date, row.count);
+          } else {
+            for (const note of await api.queryCalendar(day || undefined))
+              counts.set(note.date, (counts.get(note.date) ?? 0) + 1);
+          }
           if (!alive || generation !== current) continue;
-          if (day) show(day, notes.length);
+          if (day) show(day, counts.get(day) ?? 0);
           else {
-            const counts = new Map<string, number>();
-            for (const note of notes) counts.set(note.date, (counts.get(note.date) ?? 0) + 1);
             for (const date of decorations.keys()) if (!counts.has(date)) show(date,0);
             for (const [date,count] of counts) show(date,count);
           }
