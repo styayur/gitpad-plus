@@ -109,3 +109,12 @@ time, private bytes, working set, process transfer counters and available GPU
 engine snapshots. Shared pages can be double counted, I/O includes cached
 traffic and GPU samples may miss peaks. A null GPU field is missing evidence.
 The close interval includes PowerShell invocation and polling overhead.
+
+Run the isolated SQLite microbenchmark with the same Release benchmark DLL
+and --sqlite-policies followed by a new output path. It runs 51 single-row
+updates per mode on separate synthetic 10,000-row databases. Each set uses
+FULL synchronization, either a fresh unpooled writer or a reused prepared
+command and either DELETE or WAL. An open coordinator connection remains for
+every mode. totalMs ends at commit, excluding close and final checkpoint.
+Each run checks the row count and database integrity. These results cannot
+qualify a journal change in the application.
