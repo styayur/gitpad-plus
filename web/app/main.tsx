@@ -360,8 +360,8 @@ function App() {
       {mobileView==='write'&&<>
         {secondary&&<div className="pane-switch" role="group" aria-label="Open documents"><button aria-pressed={mobilePane==='primary'} aria-label="First document" onClick={()=>setMobilePane('primary')}>A</button><button aria-pressed={mobilePane==='secondary'} aria-label="Second document" onClick={()=>setMobilePane('secondary')}>B</button></div>}
         {mobileActive?<input className="mobile-title-input" aria-label="Note title" value={mobileActive.title} onChange={e=>mobileActive.rename(e.target.value)}/>:<span className="mobile-title-placeholder push">Write</span>}
-        {mobileActive&&<span className="mobile-save-state" data-state={mobileActive.state} role="status">{mobileActive.state==='Saved'?'':mobileActive.state}</span>}
-        {mobileActive&&mobilePane==='primary'&&<button className="icon-button" aria-label="Save" title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>}
+        {mobileActive&&<span className="mobile-save-state" data-state={mobileActive.state} aria-label={'Local: '+mobileActive.state+' · Git: NotConfigured'} role="status">{mobileActive.state==='Saved'?'':mobileActive.state}</span>}
+        {mobileActive&&<button className="icon-button" aria-label={mobilePane==='secondary'?'Save second pane':'Save'} title="Save" onClick={()=>void flush().catch(error)}><Icon name="save"/></button>}
         {mobileActive&&mobilePane==='primary'&&<NoteActions><button onClick={()=>void copy('note')}>Copy note link</button><button onClick={()=>void copy('block')}>Block link</button><button onClick={()=>void copy('selection')}>Selection link</button><label>Open beside<BesideOptions notes={notes} active={session?.note.header.id} label="Open beside in menu" placeholder="Choose a note…" open={beside}/></label><button onClick={()=>void recycle(session!.note.header.id)}>Move to trash</button></NoteActions>}
         {mobileActive&&mobilePane==='secondary'&&<button className="icon-button" aria-label="Close second pane" title="Close second pane" onClick={closeSecondary}>×</button>}
       </>}
@@ -397,9 +397,9 @@ function App() {
       </div>}
     </main>
     {mobileView==='write'&&mobileActive&&<div className="mobile-command-dock">
-      <div className="format-toolbar" role="toolbar" aria-label="Formatting">{groupedCommands.map(group=><button key={group.id} aria-pressed={commandCategory===group.id} aria-label={group.label+' commands'} onClick={()=>setCommandCategory(value=>value===group.id?null:group.id)}>{group.label}</button>)}</div>
+      <div className="format-toolbar" role="toolbar" aria-label="Formatting">{groupedCommands.map(group=><button key={group.id} aria-pressed={commandCategory===group.id} aria-label={group.label+' commands'} onPointerDown={e=>e.preventDefault()} onClick={()=>setCommandCategory(value=>value===group.id?null:group.id)}>{group.label}</button>)}</div>
       {commandCategory&&<div className="command-panel" role="group" aria-label={(groupedCommands.find(group=>group.id===commandCategory)?.label??'More')+' commands'}>
-        {groupedCommands.find(group=>group.id===commandCategory)?.commands.map(c=><button key={c.id} aria-label={c.title} title={c.title} onClick={()=>void c.run()}><CommandLabel id={commandName(c.id)} title={c.title}/></button>)}
+        {groupedCommands.find(group=>group.id===commandCategory)?.commands.map(c=><button key={c.id} aria-label={c.title} title={c.title} onPointerDown={e=>e.preventDefault()} onClick={()=>void c.run()}><CommandLabel id={commandName(c.id)} title={c.title}/></button>)}
         {groupedCommands.find(group=>group.id===commandCategory)?.editor.map(([name,label])=><button key={name} onClick={()=>{runActiveCommand(name);setCommandCategory(null);}}>{label}</button>)}
         <button className="command-close" aria-label="Close command panel" onClick={()=>setCommandCategory(null)}>×</button>
       </div>}
