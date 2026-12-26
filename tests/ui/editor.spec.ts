@@ -268,3 +268,61 @@ test('a committed save acknowledgement delayed past ten seconds completes withou
   await expect.poll(async()=>(await call(request,'documents.load',{id})).body).toContain('Delayed acknowledgement 中文 👩🏽‍💻');
   await expect(page.locator('footer [role=status]')).toHaveText('Local: Saved',{timeout:20_000});expect(delayed).toBe(true);await expect(editor).toContainText('Delayed acknowledgement 中文 👩🏽‍💻');
 });
+
+test('offscreen originals wait for the viewport and large previews release their decoded source',async({request,page})=>{
+  await page.goto('/');
+  const paths=[];
+  for(const fill of ['#135799','#aabbcc','#dd7700']){
+    const base64=await page.evaluate(color=>{
+      const canvas=document.createElement('canvas');
+      canvas.width=1536;canvas.height=768;
+      const ctx=canvas.getContext('2d')!;
+      ctx.fillStyle=color;ctx.fillRect(0,0,canvas.width,canvas.height);
+      return canvas.toDataURL().split(',')[1];
+    },fill);
+    paths.push(await call(request,'media.import',{filename:'wide.png',base64}));
+  }
+  const note=await call(request,'documents.create',{date:fixtureDate(),title:'Deferred photos'});
+  const gap=Array.from({length:130},(_,i)=>'Paragraph '+i+'\n\n').join('');
+  const body=paths.map((path,i)=>'![photo '+i+']('+path+')\n\n').join(gap);
+  await call(request,'documents.save',{id:note.header.id,body,title:note.header.title,tags:[],expectedRevision:note.sidecar.revision,expectedHash:note.sidecar.contentHash,blocks:[],selections:[]});
+  const reads:string[]=[];
+  page.on('request',req=>{
+    if(!req.url().endsWith('/rpc')||req.method()!=='POST')return;
+    const msg=req.postDataJSON();
+    if(msg.method==='media.read')reads.push(msg.params.path);
+  });
+  await page.reload();
+  await page.getByRole('navigation',{name:'Notes'}).locator('.open-note').filter({hasText:'Deferred photos'}).click();
+  const photos=page.locator('.ProseMirror img');
+  await expect(photos).toHaveCount(3);
+  const width=(index:number)=>photos.nth(index).evaluate((element:HTMLImageElement)=>element.naturalWidth);
+  await expect.poll(()=>width(0)).toBe(1536);
+  expect(reads).toEqual([paths[0]]);
+  await photos.last().evaluate(el=>el.scrollIntoView({block:'center'}));
+  await expect.poll(()=>width(2)).toBe(1536);
+  await expect.poll(()=>width(0)).toBe(0);
+  expect(await photos.first().evaluate(el=>(el as HTMLElement).style.backgroundImage.startsWith('url("data:image/'))).toBe(true);
+  await photos.first().evaluate(el=>el.scrollIntoView({block:'center'}));
+  await expect.poll(()=>width(0)).toBe(1536);
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  expect((await call(request,'documents.load',{id:note.header.id})).body).toBe(body);
+});
+
+test('all 256 repeated image references decode and a remote URL is never requested',async({request,page})=>{
+  const file=await call(request,'media.import',{filename:'pixel.png',base64:'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aZyoAAAAASUVORK5CYII='});
+  const note=await call(request,'documents.create',{date:fixtureDate(),title:'Repeated photos'});
+  const body='![local]('+file+')\n\n';
+  await call(request,'documents.save',{id:note.header.id,body:body.repeat(256)+'![external](https://example.invalid/pixel.png)\n',title:note.header.title,tags:[],expectedRevision:note.sidecar.revision,expectedHash:note.sidecar.contentHash,blocks:[],selections:[]});
+  let reads=0,external=0;
+  await page.route('https://example.invalid/**',route=>{external++;return route.abort();});
+  page.on('request',req=>{
+    if(req.url().endsWith('/rpc') && req.method()==='POST' && req.postDataJSON().method==='media.read') reads++;
+  });
+  await page.goto('/');
+  await page.getByRole('navigation',{name:'Notes'}).locator('.open-note').filter({hasText:'Repeated photos'}).click();
+  await expect.poll(()=>page.locator('.ProseMirror img').evaluateAll(nodes=>nodes.filter(node=>
+    node instanceof HTMLImageElement && node.complete && node.naturalWidth===1 && node.src.startsWith('data:image/png;')).length),{timeout:15000}).toBe(256);
+  expect(reads).toBe(1);
+  expect(external).toBe(0);
+});
