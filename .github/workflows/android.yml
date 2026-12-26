@@ -20,6 +20,47 @@ on:
         default: ''
 permissions: {}
 jobs:
+  alpha2-runtime-sample:
+    if: inputs.qualify_windows
+    runs-on: windows-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Observe the exact public Alpha.2 app in a fresh disposable runtime
+        shell: pwsh
+        run: |
+          $ErrorActionPreference='Stop'
+          $out=Join-Path $env:RUNNER_TEMP 'alpha2-sample'
+          New-Item -ItemType Directory $out|Out-Null
+          Set-Location $out
+          curl.exe --disable --fail --location --max-time 150 https://github.com/styayur/gitpad-plus/releases/download/v0.1.0-alpha.2/GitPadPlus-Windows-x64.zip -o test.zip
+          if($LASTEXITCODE -or (Get-FileHash -LiteralPath test.zip).Hash -ne '422e144751623234a9c90e0562758b0e91c1dcef764a2811cb050810855e27ed'){throw 'Archive mismatch'}
+          tar.exe -xf test.zip
+          if($LASTEXITCODE -or (Get-FileHash -LiteralPath GitPadPlus.App.exe).Hash -ne 'eefa3e4cb276baa571941a9700de9a473f9f762bc1e551dd318911b14e816fc4'){throw 'Executable mismatch'}
+          $env:GITPAD_ACCEPTANCE_VAULT="$out/alpha2-original/Vault"
+          $env:WEBVIEW2_USER_DATA_FOLDER="$out/alpha2-webview-profile"
+          $env:WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS="--remote-debugging-port=19877 --remote-debugging-address=127.0.0.1"
+          $p=[System.Diagnostics.Process]::Start((Join-Path $out 'GitPadPlus.App.exe'))
+          try {
+            Start-Sleep -Seconds 16
+            $p.Refresh()
+            if($p.HasExited){throw "Alpha.2 process exited $($p.ExitCode)"}
+            $p|Select-Object Id,SessionId,Responding,MainWindowHandle,MainWindowTitle,CPU,WorkingSet64|Format-List
+            $p.Modules | Where-Object { $_.ModuleName -match 'WebView|CoreCLR|WindowsApp|WinUI|Xaml|AppRuntime|sqlite|GitPad' } | Select-Object ModuleName,@{name='Version';expression={$_.FileVersionInfo.FileVersion}}|Format-Table
+            "Vault created = $(Test-Path $env:GITPAD_ACCEPTANCE_VAULT)"
+            "Profile created = $(Test-Path $env:WEBVIEW2_USER_DATA_FOLDER)"
+            Get-CimInstance Win32_Process -Filter "ParentProcessId=$($p.Id)"|Select-Object Name,ProcessId|Format-Table
+            if($p.MainWindowHandle){
+              Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
+              $window=[System.Windows.Automation.AutomationElement]::FromHandle($p.MainWindowHandle)
+              $window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | Select-Object -First 15 | ForEach-Object {if($_.Current.ProcessId -eq $p.Id){"$($_.Current.ClassName) $($_.Current.Name)"}}
+            }
+            $ver=Invoke-RestMethod -TimeoutSec 5 -Uri http://127.0.0.1:19877/json/version
+            if(!$ver.Browser){throw 'No test browser'}
+            $ver.Browser
+          } finally {
+            if(!$p.HasExited){[void]$p.CloseMainWindow()}
+          }
   refresh:
     if: inputs.refresh_locks || inputs.verify_dependencies || inputs.qualify_windows
     runs-on: windows-latest
