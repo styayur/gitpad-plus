@@ -37,3 +37,25 @@ For the default two-plugin candidate, use `smoke`, `smoke-restart`, `smoke-recre
 `tools/GitPadPlus.FaultProbe` terminates real child writer processes at staged, Markdown-replaced and sidecar-replaced checkpoints, then opens a new VaultStore and verifies the complete recovered pair. This tests Core process termination; it is separate from native lifecycle acceptance.
 
 Every passed release gate needs nonempty hashed evidence for the exact commit/version. The gate independently checks ZIP structure, self-contained runtime/source stamp, signed non-debug APK identity/stamp and asset hashes. Synthetic release-gate unit fixtures do not count as native acceptance.
+
+## Foundation performance measurements
+
+Use a new directory for each run on the same local disk. Keep the machine, power mode, runtime, seed and scenario constant across commits. Save the Git SHA and the build logs alongside the output. Use the pinned tools and frozen install above.
+
+```sh
+dotnet restore tools/GitPadPlus.Benchmarks --locked-mode
+dotnet build tools/GitPadPlus.Benchmarks -c Release --no-restore
+dotnet build apps/GitPadPlus.DevHost -c Release -p:RestoreLockedMode=true
+pnpm run build
+pnpm exec playwright install chromium --only-shell
+dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --fixture artifacts/source-1k 1000
+dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --verify-fixture artifacts/source-1k 1000
+dotnet run --no-build -c Release --project tools/GitPadPlus.Benchmarks -- --foundation artifacts/core-1k 1000 21
+node tools/measure-editor.mjs artifacts/browser-250k 250k 31
+```
+
+Fixture version foundation-1 uses seed 261226 for deterministic IDs, fixed dates and generated content. Use 0, 1, 100, 1000, 10000 or 100000 notes, 250k or 1m UTF-16 units, anchors (2,000 selections), mixed (nested blocks, tables, math, code and opaque directives), images (256 references to one small PNG), dual or disabled (eight tabs and two panes with official plugins on or off). The manifest covers the ordered Markdown and sidecar bytes. Verify pristine fixtures before editing. Ownership markers, modification times and disposable indexes are host specific. The generator writes pairs directly, so population time does not measure durable creation.
+
+The Core run creates its own fixture, checks counts and readback, and measures initial indexing, a warm loop, up to five process-local reopens and a full rebuild. Raw samples include wall time in ms, process CPU deltas, approximate allocated bytes, working set and cumulative GC counts. Percentiles use nearest rank and include the first observation. A single rebuild is a sample, not a latency estimate. Durability timings include real writes. CI checks fixture and correctness invariants only. Compare timings on a quiet fixed host, retaining failed runs, raw data and outliers.
+
+The Chromium runner serves the production bundle through Playwright, replacing only the WebView transport with a test adapter to a disposable Release Core host. It measures keydown to a task after the next animation frame following DOM input, verifies inserted text on disk, and records envelope bytes and round trips. Use a populated editable scenario. Keep browser measurements separate from compositor timing, IME and native acceptance. Use scripts/measure-startup.ps1 on Windows for actual process starts, keeping first and subsequent profile launches separate.
