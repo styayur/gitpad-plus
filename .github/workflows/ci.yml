@@ -36,6 +36,7 @@ jobs:
           dotnet test tests/dotnet/GitPadPlus.Core.Tests.csproj --no-restore -c Release --logger 'trx;LogFileName=core.trx' --results-directory artifacts/dotnet
       - name: Verify deterministic fixtures and durable Core benchmark invariants
         run: |
+          node --test tests/windows-lifecycle.test.mjs
           dotnet restore tools/GitPadPlus.Benchmarks --locked-mode
           dotnet build tools/GitPadPlus.Benchmarks -c Release --no-restore
           bench=tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll

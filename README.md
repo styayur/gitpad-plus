@@ -38,9 +38,11 @@ pnpm test:ui
 
 The browser suite starts an isolated temporary .NET host and Vite, edits real files, then stops both processes. No persistent server is needed for either native application.
 
-To try the test workflow, use `pnpm test:ui --headed` on a machine with a display. It creates disposable test notes. Native prerequisites and candidate commands are in [BUILDING](docs/BUILDING.md). The [candidate release notes](RELEASE_NOTES.md) describe installation, first use and limits; they do not approve a public release.
+To run `pnpm test:ui --headed` on a machine with a display, add the full browser with `pnpm exec playwright install --no-shell chromium`. It creates disposable test notes. Native prerequisites and candidate commands are in [BUILDING](docs/BUILDING.md). The [candidate release notes](RELEASE_NOTES.md) describe installation, first use and limits; they do not approve a public release.
 
 ## Architecture and data
+
+See the [architecture](docs/ARCHITECTURE.md), [Calm Precision design](.interface-design/system.md) and [changelog](CHANGELOG.md). The [performance tests](docs/TESTING.md) cover the development branch. For released builds, use the checks linked to each version.
 
 `apps/GitPadPlus.App` is the native shell; `web` contains the embedded React/Milkdown UI. `src/GitPadPlus.Core` holds independently tested storage/domain/protocol code. `packages/sdk` is the public extension contract; `plugins` contains official consumers. The small `GitPadPlus.DevHost` adapts the same core to browser integration tests only.
 

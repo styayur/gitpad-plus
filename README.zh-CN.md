@@ -20,6 +20,8 @@ Git 显示 `NotConfigured`。远程同步、版本历史、图谱和画布仍在
 
 ## 数据与插件
 
+参阅[架构](docs/ARCHITECTURE.md)、[Calm Precision 设计规范](.interface-design/system.md)和[变更记录](CHANGELOG.md)。[性能测试指南](docs/TESTING.md)面向开发分支，已发布版本的验证范围见对应的验收记录。
+
 请保留 `Vault/Journal` 中的 Markdown 和 `Vault/.gitpad/anchors` 中的 JSON。SQLite 索引可以重建。外部修改会触发恢复提示，请比较当前、暂存与旧版本，确认选择后手动修复受影响的链接。
 
 此版本仅使用随附插件。权限适配器无法隔离任意 JavaScript。参阅[插件接口](docs/PLUGIN-SDK.md)、[安全说明](docs/SECURITY.md)和[构建指南](docs/BUILDING.md)。
