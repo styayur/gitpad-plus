@@ -40,6 +40,17 @@ Android helper phases include `features`, `recreate`, `resume`, `inspect`, `unin
 
 For the default two-plugin candidate, use `smoke`, `smoke-restart`, `smoke-recreate`, `smoke-resume` and `features-default`; generated-plugin phases remain separate. Touch injection identifies a touchscreen finger explicitly. A helper can dismiss only the specifically identified Gboard stylus tutorial; it does not blindly send Back or bypass an authentication/permission dialog. Retain failed input probes and screenshots so environment/harness failures remain distinguishable from product defects.
 
+On Windows the Release Core test project also compiles
+`tests/windows/WindowsRecoveryTests.cs`. The Windows CI job runs the complete
+project and uploads `core-windows.trx`. The cases use fresh temporary vaults
+and real Windows read-only attributes and sharing modes for Markdown,
+Sidecar and Head. They verify a rejected save stays dirty, a second note
+remains usable, and releasing the file lets recovery finish once with
+working search. They also cover protected backups from older builds and
+check that a confirmed clear rechecks protection before moving any files.
+The portable suite independently repairs a Head without modifying either
+source timestamp. See [the transaction format](DATA-FORMAT.md).
+
 `tools/GitPadPlus.FaultProbe` terminates real child writer processes at staged, Markdown-replaced and sidecar-replaced checkpoints, then opens a new VaultStore and verifies the complete recovered pair. This tests Core process termination; it is separate from native lifecycle acceptance.
 
 Every passed release gate needs nonempty hashed evidence for the exact commit/version. The gate independently checks ZIP structure, self-contained runtime/source stamp, signed non-debug APK identity/stamp and asset hashes. Synthetic release-gate unit fixtures do not count as native acceptance.

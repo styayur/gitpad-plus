@@ -90,6 +90,19 @@ jobs:
           ./scripts/activate-pnpm.ps1
           pnpm install --frozen-lockfile
           pnpm build
+      - name: Verify Core recovery with Windows file protection and sharing
+        shell: pwsh
+        run: |
+          dotnet restore tests/dotnet/GitPadPlus.Core.Tests.csproj --locked-mode
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          dotnet test tests/dotnet/GitPadPlus.Core.Tests.csproj --no-restore -c Release --logger 'trx;LogFileName=core-windows.trx' --results-directory artifacts/dotnet
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: windows-core-recovery-evidence
+          path: artifacts/dotnet/core-windows.trx
+          if-no-files-found: error
       - name: Install Windows workload only
         run: dotnet workload install maui-windows --version ((Get-Content eng/toolchain.json -Raw | ConvertFrom-Json).workloadSetVersion)
       - name: Compile unpackaged Windows target

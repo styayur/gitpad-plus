@@ -10,6 +10,16 @@ Deleted documents move to .gitpad/trash with a durable tombstone; startup comple
 
 The index.sqlite database contains metadata/date tables and an FTS5 title/body index. Deleted/corrupt indexes are rebuilt from validated source pairs. Settings are a replaceable JSON file. Workspace tabs/active note are saved to session.json with a monotonic sequence; startup filters deleted documents and restores the active note. Late workspace writes are rejected. E2EE is not implemented.
 
+On Windows a protected destination can block replacement. The source keeps
+its attributes. A newly created backup can have its inherited read-only bit
+cleared. Reopening while replacement is still denied reports a transaction
+conflict. Close the program holding the file or resolve its protection before
+retrying recovery. A pending intent may still complete. Check the revision
+before resubmitting any edit. If an older build left a protected backup, the
+verified transaction moves intact to `.gitpad/recovery` after Head is written.
+Read-only files under Journal, Assets or .gitpad block clear before staging.
+Review archived copies before changing their protection.
+
 `.gitpad/heads/<documentId>.json` records both the Markdown and sidecar hashes so a sidecar-only external edit is also detected. Recovery inspection fingerprints every current/staged/previous version. Explicit reconciliation checks that fingerprint, archives the raw files and any open editor buffer under `.gitpad/recovery`, then saves the selected Markdown with the original document ID. Prior block IDs become tombstones; affected links require deliberate repair. A stale comparison is rejected without overwriting the newer files.
 
 `.gitpad/plugins/<pluginId>.json` stores `schemaVersion`, `pluginVersion`, JSON `values` and named UUIDv7 `objectIds`. Storage is bounded and atomically replaced. Disable/uninstall retains it; schema mismatch fails closed rather than silently resetting values. Only an active reviewed bundle with the storage capability can use the plugin bridge. This is capability routing for trusted code, not a sandbox.

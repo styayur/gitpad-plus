@@ -44,6 +44,26 @@ public sealed class VaultTests : IDisposable
         Assert.Throws<RecoveryRequiredException>(() => store.Load(id));
     }
 
+    [Fact]
+    public void CorrectedHeadRestoresSearchEvenWhenBothPairStampsStayUnchanged()
+    {
+        var store = Store();
+        var note = store.Create("2026-01-01", "Repaired");
+        var id = note.Header.Id;
+        var head = store.Safe(".gitpad", "heads", id + ".json");
+        var valid = File.ReadAllBytes(head);
+        var other = store.Create("2026-01-02", "Other");
+        File.Copy(store.Safe(".gitpad", "heads", other.Header.Id + ".json"), head, true);
+        store.RefreshIndex(verifyContents: true);
+        Assert.Empty(store.List(search: "Repaired"));
+        Assert.Equal(id, Assert.Single(Store().RecoveryIssues).DocumentId);
+        File.WriteAllBytes(head, valid);
+        var reopened = Store();
+        Assert.Empty(reopened.RecoveryIssues);
+        Assert.Equal(id, Assert.Single(reopened.List(search: "Repaired")).Id);
+        Assert.Equal(note.Sidecar.ContentHash, reopened.Load(id).Sidecar.ContentHash);
+    }
+
     [Fact] public void CachedDocumentRechecksHeadAndFileExistenceOnEveryLoad()
     {
         var store = Store();
