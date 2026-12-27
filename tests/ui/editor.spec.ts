@@ -326,3 +326,41 @@ test('all 256 repeated image references decode and a remote URL is never request
   expect(reads).toBe(1);
   expect(external).toBe(0);
 });
+
+test('Ctrl+Home then inserting text stays inside the first paragraph of either pane', async ({page, request}) => {
+  const ids: string[] = [];
+  const titles = ['Home primary', 'Home secondary'];
+  const bodies = titles.map(title => title+' 👋 中文\n\nSecond paragraph.\n');
+  for (const [i, title] of titles.entries()) {
+    const note = await call(request, 'documents.create', {date:fixtureDate(), title});
+    ids.push(note.header.id);
+    await call(request, 'documents.save', {id:ids[i], title, body:bodies[i], tags:[],
+      expectedRevision:note.sidecar.revision, expectedHash:note.sidecar.contentHash, blocks:[], selections:[]});
+  }
+  await page.goto('/');
+  await page.locator('.open-note').filter({hasText:titles[0]}).click();
+  await page.getByRole('combobox',{name:'Open beside'}).selectOption(ids[1]);
+  const editors = page.locator('.ProseMirror[contenteditable=true]');
+  await expect(editors).toHaveCount(2);
+  for (let i=0; i<2; i++) await expect(editors.nth(i).locator('p')).toHaveCount(2);
+  await page.getByRole('button',{name:'Save',exact:true}).click();
+  const load = (i:number) => call(request, 'documents.load', {id:ids[i]});
+  const blocks = async (i:number) => (await load(i)).sidecar.blocks.map((b:{id:string})=>b.id);
+  const original: string[][] = [];
+  for (let i=0; i<2; i++) {
+    await expect.poll(()=>blocks(i)).toHaveLength(2);
+    original.push(await blocks(i));
+  }
+  for (let n=0; n<6; n++) {
+    const i=n%2;
+    const editor=editors.nth(i);
+    await editor.locator('p').last().click();
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.insertText('λ');
+    bodies[i]='λ'+bodies[i];
+    await expect(editor.locator('p')).toHaveCount(2);
+    await page.keyboard.press('Control+s');
+    await expect.poll(async()=>(await load(i)).body).toBe(bodies[i]);
+    expect(await blocks(i)).toEqual(original[i]);
+  }
+});
