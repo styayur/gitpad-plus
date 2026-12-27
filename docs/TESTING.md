@@ -99,7 +99,8 @@ this test only. Run on a trusted isolated machine.
 node tools/measure-windows.mjs artifacts/native-input 100 31 path/to/GitPadPlus.App.exe tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll
 ```
 
-Use 1, 100, dual, disabled, 250k, 1m, anchors, mixed or images. The 100-note
+Use 1, 100, 10000, dual, disabled, 250k, 1m, anchors, mixed, images,
+photos or resize. The 100-note
 scenario rotates eight tabs. Each switch measures Playwright click through
 matching editable content. The input metric uses DOM keydown through the
 task following the next animation frame after input. This proxy excludes
@@ -109,6 +110,38 @@ time, private bytes, working set, process transfer counters and available GPU
 engine snapshots. Shared pages can be double counted, I/O includes cached
 traffic and GPU samples may miss peaks. A null GPU field is missing evidence.
 The close interval includes PowerShell invocation and polling overhead.
+
+For 100 notes, `switchToEditableMs` covers every switch, including the
+first visit to each tab. `switchFirstRotationMs` covers up to the first eight
+switches. `switchRevisitMs` appears only when there are further switches.
+A revisit still reads and verifies the files. It does not prove a cache hit.
+Report all visits and both groups together. The first rotation can include
+saving newly assigned block IDs as the previous editor closes.
+
+The `dual` scenario accepts an optional duration of 20 to 86,400 whole seconds
+after the generator path. Start with a short run in a separate output folder.
+For an eight-hour run on the same Windows machine use a new folder each time.
+
+```powershell
+node tools/measure-windows.mjs artifacts/native-eight-hours dual 7 path/to/GitPadPlus.App.exe tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll 28800
+```
+
+The timed portion starts after the initial input check. Each edit inserts λ
+at the start of alternating panes, waits for both saved indicators, then checks
+both Markdown bodies, revisions, block IDs and paths, Sidecar hashes and Head
+records on disk. The probe waits four seconds between edits. Each
+`native-write` in `samples.jsonl` records the elapsed time, heap and DOM
+counters. Its `ack` field measures focus through both saved indicators,
+including the autosave delay. Process snapshots are about three minutes apart.
+The final `native-collected` sample follows an explicit GC outside the timed run.
+
+Check the exit code, normal close, `summary.json` lifetime duration, alternating
+event sequence, maximum gap and hourly memory trend. Keep partial streams
+separate if a run stops. A large gap can include a paused host. A completion
+file alone cannot establish continuous use or an absence of leaks. This run
+does not exercise an OS suspend, phone lifecycle or physical keyboard.
+`node --test tests/windows-lifecycle.test.mjs` checks the verifier with
+synthetic files, including examples of corrupt or inconsistent saves.
 
 Run the isolated SQLite microbenchmark with the same Release benchmark DLL
 and --sqlite-policies followed by a new output path. It runs 51 single-row
@@ -142,7 +175,9 @@ To run the dual-writer renderer soak, append a duration in seconds after
 the explicit generator path. For example, use a new directory with
 `node tools/measure-editor.mjs artifacts/soak dual 7 web-dist apps/GitPadPlus.DevHost/bin/Release/net11.0/GitPadPlus.DevHost.dll tools/GitPadPlus.Benchmarks/bin/Release/net11.0/GitPadPlus.Benchmarks.dll 86400`.
 The probe keeps both writers mounted and checks counts in both Markdown
-files after each insertion. It records browser heap and DOM counters. A
+files after each insertion. It also verifies the complete body, revision,
+block identity and Markdown and Sidecar hashes against Head for both panes.
+It records browser heap and DOM counters. A
 switch request is counted separately from an observed hidden tab. Even
 an entire browser run with observed visibility changes cannot establish
 native background, OS reclaim or physical input acceptance.

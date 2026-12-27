@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import {monitorPair} from './writer-integrity.mjs';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -34,6 +35,7 @@ export async function exerciseWriters({page,vault,seconds,record,errors,driver})
   const readPane=p=>readFileSync(join(vault,'Journal',ids[p]+'.md'),'utf8').replaceAll('\r','').split('\n---\n').at(-1);
   const marks=p=>(readPane(p).match(/λ/g)??[]).length;
   const expected=ids.map((_,i)=>marks(i));
+  const verify=monitorPair(vault),added=[0,0];
   let events=0,switches=0,hidden=0;
   const start=performance.now();
   while(performance.now()-start<seconds*1000) {
@@ -45,6 +47,7 @@ export async function exerciseWriters({page,vault,seconds,record,errors,driver})
       await page.keyboard.insertText('λ');
     }
     expected[pane]++;
+    added[pane]++;
     if(events%12===0){
       if(driver)await driver.hide();else await other.bringToFront();
       switches++;
@@ -59,9 +62,10 @@ export async function exerciseWriters({page,vault,seconds,record,errors,driver})
       document.querySelector('.secondary-pane [role=status]')?.textContent==='Local: Saved');
     if (errors.length||marks(0)!==expected[0]||marks(1)!==expected[1])
       throw Error('Persisted edits or error state diverged at '+events);
+    const verified=verify(added);
     const sample=await counters();
     events++;
-    record({kind:'writer-soak',events,pane,seconds:(performance.now()-start)/1000,switches,hidden,...sample});
+    record({kind:'writer-soak',events,pane,seconds:(performance.now()-start)/1000,switches,hidden,verified,...sample});
     await sleep(4000);
   }
   const elapsed=(performance.now()-start)/1000;

@@ -8,9 +8,13 @@ import { platform, release, cpus, totalmem } from 'node:os';
 import { join, resolve, dirname, basename } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { measureInput, distribution } from './input-probe.mjs';
+import { exerciseNativePair, rotationMetrics } from './windows-lifecycle.mjs';
 
-const [dir, scenario, n, binary, generator] = process.argv.slice(2);
+const [dir, scenario, n, binary, generator, duration, ...extra] = process.argv.slice(2);
 const count = Number(n);
+const seconds = duration === undefined ? 0 : Number(duration);
+if (extra.length || (duration !== undefined && (scenario !== 'dual' || !Number.isInteger(seconds) || seconds < 20 || seconds > 86400)))
+  throw Error('Optional duration requires dual and 20 to 86400 whole seconds');
 if (platform()!=='win32' || !dir || existsSync(dir) || !Number.isInteger(count) || count<1 || count>10000 ||
     !binary || basename(binary)!=='GitPadPlus.App.exe' || !generator ||
     !['1','resize','100','10000','dual','disabled','250k','1m','mixed','images','photos','anchors'].includes(scenario))
@@ -26,7 +30,7 @@ const profile = join(out,'Profile');
 const raw = entry=>appendFileSync(join(out,'samples.jsonl'),JSON.stringify(entry)+'\n');
 const hash = path=>createHash('sha256').update(readFileSync(path)).digest('hex');
 const env = {scope:'Visible MAUI Windows Release app with loopback WebView2 CDP, disposable vault. DOM keydown through input to rAF task proxy, no hardware or compositor timestamps.',
-  scenario,count,cpu:cpus()[0].model,memory:totalmem(),os:release(),app:hash(exe),assembly:hash(join(dirname(exe),'GitPadPlus.App.dll')),
+  scenario,count,...(seconds ? {seconds} : {}),cpu:cpus()[0].model,memory:totalmem(),os:release(),app:hash(exe),assembly:hash(join(dirname(exe),'GitPadPlus.App.dll')),
   generator:hash(generator),fixture:JSON.parse(readFileSync(join(seed,'fixture.json'),'utf8'))};
 writeFileSync(join(out,'environment.json'),JSON.stringify(env,null,2));
 const server=createServer();
@@ -61,11 +65,13 @@ try {
   if(scenario==='photos') await visitPhotos(page);
   const {latency,written}=await measureInput({page,scenario,count,record:raw,vault,start,errors});
   sample('saved');
+  const lifetime = seconds ? await exerciseNativePair({page, vault, seconds, raw, sample, errors}) : undefined;
   const switches=[];
+  const tabCount=8;
   if(scenario==='100') {
     const tabs=page.getByRole('tab');
     for(let i=0;i<count;i++){
-      const index=(i+1)%8;
+      const index=(i+1)%tabCount;
       const t=performance.now();
       await tabs.nth(index).click();
       await page.waitForFunction(index=>document.querySelector('.ProseMirror[contenteditable=true]')?.textContent.includes('token'+index+' '),index);
@@ -80,7 +86,7 @@ try {
   const windowSizes=scenario==='resize'?await measureWindowChanges(page):undefined;
   if(errors.length) throw Error(JSON.stringify(errors));
   result={env,webview:browser.version(),written,catalog,windowSizes,keydownToFrameTaskMs:distribution(latency),
-    ...(switches.length?{switchToEditableMs:distribution(switches)}:{})};
+    lifetime,...rotationMetrics(switches,tabCount)};
 } catch(error) {
   raw({failed:true,message:String(error)});
   throw error;
