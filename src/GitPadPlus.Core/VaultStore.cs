@@ -177,14 +177,29 @@ public sealed partial class VaultStore
                 throw new ArgumentException("Invalid persistent selection.");
         }
     }
+    private static void Backup(string path, string destination)
+    {
+        var original = new FileInfo(path);
+        if (!original.Exists) return;
+        // Windows copies the read-only bit, which would prevent retirement
+        // of the transaction even after the owner unprotects the source.
+        // Only this newly created, private copy may be made writable.
+        var copy = original.CopyTo(destination, overwrite: false);
+        if (OperatingSystem.IsWindows() && original.IsReadOnly)
+        {
+            RejectEntryLink(copy);
+            copy.IsReadOnly = false;
+        }
+    }
+
     private void Commit(Guid id, string oldHash, string text, Sidecar sidecar, string? expectedSidecarHash = null)
     {
         var folder = Safe(".gitpad", "transactions", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(folder);
         DurableWrite(Path.Combine(folder, "new.md"), text);
         DurableWrite(Path.Combine(folder, "new.json"), Json(sidecar));
-        if (File.Exists(Markdown(id))) File.Copy(Markdown(id), Path.Combine(folder, "previous.md"));
-        if (File.Exists(AnchorPath(id))) File.Copy(AnchorPath(id), Path.Combine(folder, "previous.json"));
+        Backup(Markdown(id), Path.Combine(folder, "previous.md"));
+        Backup(AnchorPath(id), Path.Combine(folder, "previous.json"));
         var previousSidecar=Path.Combine(folder,"previous.json");
         var backupHash = File.Exists(previousSidecar) ? Identity.Hash(File.ReadAllText(previousSidecar, Utf8)) : "";
         // Bind the intent to the revision-checked pair, even if an external
@@ -195,8 +210,19 @@ public sealed partial class VaultStore
         checkpoint?.Invoke("Staged");
         Finish(folder);
     }
-    private void Finish(string folder)
+    private void Finish(string folder, bool replay = false)
     {
+        void Replace(string stagedPath, string destination)
+        {
+            try { File.Move(stagedPath, destination, true); }
+            catch (UnauthorizedAccessException) when (replay && OperatingSystem.IsWindows())
+            {
+                // A protected destination can outlive the writing process.
+                // Report an unresolved transaction without blocking other notes.
+                throw new RecoveryRequiredException("Cannot replace protected file during recovery. Copies retained.");
+            }
+        }
+
         var transaction = Read<SaveTransaction>(Path.Combine(folder, "transaction.json"));
         var target = Markdown(transaction.Id);
         var current = File.Exists(target) ? Identity.Hash(File.ReadAllText(target, Utf8)) : "";
@@ -212,7 +238,7 @@ public sealed partial class VaultStore
         {
             if (!File.Exists(staged) || Identity.Hash(File.ReadAllText(staged, Utf8)) != transaction.NewHash)
                 throw new RecoveryRequiredException("Invalid staged Markdown; previous copy retained.");
-            File.Move(staged, target, true);
+            Replace(staged, target);
         }
         checkpoint?.Invoke("MarkdownReplaced");
         if (File.Exists(stagedSidecar))
@@ -220,7 +246,7 @@ public sealed partial class VaultStore
             var sidecar = Read<Sidecar>(stagedSidecar);
             if (sidecar.ContentHash != transaction.NewHash || sidecar.DocumentId != transaction.Id)
                 throw new RecoveryRequiredException("Invalid staged sidecar; backups retained.");
-            File.Move(stagedSidecar, AnchorPath(transaction.Id), true);
+            Replace(stagedSidecar, AnchorPath(transaction.Id));
         }
         checkpoint?.Invoke("SidecarReplaced");
         var verified = ReadPair(transaction.Id, verifyHead:false);
@@ -229,8 +255,23 @@ public sealed partial class VaultStore
         Directory.CreateDirectory(Safe(".gitpad","heads"));
         var head=Safe(".gitpad","heads",transaction.Id+".json");
         DurableWrite(head+".new",Json(new PairHead(transaction.NewHash, verified.SidecarHash)));
-        File.Move(head+".new",head,true);
+        Replace(head + ".new", head);
         checkpoint?.Invoke("HeadReplaced");
+        if (replay && OperatingSystem.IsWindows())
+        {
+            // Older versions could leave protected backups behind. Preserve
+            // those bytes and permissions without changing any existing file.
+            foreach (var name in new[] { "previous.md", "previous.json" })
+            {
+                var previous = new FileInfo(Path.Combine(folder, name));
+                if (!previous.Exists) continue;
+                RejectEntryLink(previous);
+                if (!previous.IsReadOnly) continue;
+                Directory.CreateDirectory(Safe(".gitpad", "recovery"));
+                Directory.Move(folder, Safe(".gitpad", "recovery", Guid.NewGuid().ToString("N")));
+                return;
+            }
+        }
         Directory.Delete(folder, true);
     }
     public void Recover()
@@ -243,7 +284,11 @@ public sealed partial class VaultStore
                 if (File.Exists(Path.Combine(folder, "transaction.json")))
                 {
                     Guid? documentId=null;
-                    try { documentId=Read<SaveTransaction>(Path.Combine(folder,"transaction.json")).Id;Finish(folder); }
+                    try
+                    {
+                        documentId = Read<SaveTransaction>(Path.Combine(folder, "transaction.json")).Id;
+                        Finish(folder, replay: true);
+                    }
                     catch (Exception ex) when (ex is IOException or JsonException or ArgumentException) { RecoveryIssues.Add(new(documentId, "TransactionConflict")); }
                 }
             }
@@ -368,11 +413,9 @@ public sealed partial class VaultStore
                 }
                 var anchor = anchors.GetValueOrDefault(id, (-1L, -1L));
                 var stamp = new FileStamp(file.Length, file.LastWriteTimeUtc.Ticks, anchor.Item1, anchor.Item2);
-                if (stored.Remove(id, out var previous) && !verifyContents && previous with { Issue = null } == stamp)
-                {
-                    if (previous.Issue is not null) AddIssueOnce(id, previous.Issue);
-                    continue;
-                }
+                // A failed pair has no valid projection. Repairing just the
+                // head can restore it without changing either source stamp.
+                if (stored.Remove(id, out var previous) && !verifyContents && previous == stamp) continue;
                 try
                 {
                     var note = ReadPair(id).Note;
@@ -652,8 +695,17 @@ public sealed partial class VaultStore
         {
             if (hasUnsavedChanges) throw new InvalidOperationException("Save or discard unsaved edits before clearing data.");
             var files = EnumerateChecked(root).Order(StringComparer.Ordinal).ToArray();
-            var fingerprint = File.ReadAllText(marker) + string.Join(";", files.Select(p => Path.GetRelativePath(root, p) + ":" + new FileInfo(p).Length + ":" + File.GetLastWriteTimeUtc(p).Ticks));
-            var assets = files.Where(p => p.StartsWith(Safe("Assets") + Path.DirectorySeparatorChar, StringComparison.Ordinal)).ToArray();
+            var assetDirectory = Safe("Assets") + Path.DirectorySeparatorChar;
+            var managed = new[] { Safe("Journal") + Path.DirectorySeparatorChar, assetDirectory, Meta + Path.DirectorySeparatorChar };
+            var fingerprint = File.ReadAllText(marker) + string.Join(";", files.Select(path =>
+            {
+                var info = new FileInfo(path);
+                if (OperatingSystem.IsWindows() && info.IsReadOnly &&
+                    managed.Any(dir => path.StartsWith(dir, StringComparison.OrdinalIgnoreCase)))
+                    throw new UnauthorizedAccessException("Resolve read-only files before clearing the vault.");
+                return Path.GetRelativePath(root, path) + ":" + info.Length + ":" + info.LastWriteTimeUtc.Ticks;
+            }));
+            var assets = files.Where(p => p.StartsWith(assetDirectory, StringComparison.Ordinal)).ToArray();
             return new(Identity.Hash(fingerprint), Directory.EnumerateFiles(Safe("Journal"),"*.md").Count(), assets.Length, assets.Sum(p => new FileInfo(p).Length), File.Exists(Db) ? new FileInfo(Db).Length : 0);
         }
     }
