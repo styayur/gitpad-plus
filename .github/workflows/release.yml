@@ -114,6 +114,21 @@ jobs:
             ./scripts/build-android-release.ps1 -KeystorePath $key -SigningPasswordEnvironmentVariable GITPAD_ANDROID_PASSWORD -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory artifacts/candidate-packages/android
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
           } finally { Remove-Item -LiteralPath $key -Force -ErrorAction SilentlyContinue }
+      - name: Isolate the two verified release subjects
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path candidate-subjects -ErrorAction Stop | Out-Null
+          Copy-Item -LiteralPath artifacts/candidate-packages/windows/GitPadPlus-Windows-x64.zip, artifacts/candidate-packages/android/GitPadPlus-Android-Release.apk -Destination candidate-subjects -ErrorAction Stop
+      - uses: styayur/portfolio-governance/actions/build-receipt@78607e42d125af76dce2f88b5925d9794cb28e0a
+        with:
+          directory: candidate-subjects
+          inputs: |
+            pnpm-lock.yaml
+            global.json
+            src/GitPadPlus.Core/packages.lock.json
+            THIRD_PARTY_NOTICES.md
+            scripts/build-windows-release.ps1
+            scripts/build-android-release.ps1
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: always()
         with:
