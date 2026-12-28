@@ -119,7 +119,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path candidate-subjects -ErrorAction Stop | Out-Null
           Copy-Item -LiteralPath artifacts/candidate-packages/windows/GitPadPlus-Windows-x64.zip, artifacts/candidate-packages/android/GitPadPlus-Android-Release.apk -Destination candidate-subjects -ErrorAction Stop
-      - uses: styayur/portfolio-governance/actions/build-receipt@78607e42d125af76dce2f88b5925d9794cb28e0a
+      - uses: styayur/pfgav/actions/build-receipt@78607e42d125af76dce2f88b5925d9794cb28e0a
         with:
           directory: candidate-subjects
           inputs: |
