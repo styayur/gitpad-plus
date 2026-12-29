@@ -17,6 +17,13 @@ function runPhase(phase, label=phase) {
   report.phase=label;
   writeFileSync(`artifacts/android/${label}.json`, JSON.stringify(report, null, 2) + '\n');
   if (!report.passed || !log.includes('INSTRUMENTATION_CODE: -1')) throw Error('Native regression failed: ' + phase);
+  if(phase==='performance-restart'){
+    const previous=JSON.parse(readFileSync('artifacts/android/performance.json','utf8'));
+    const pair=result=>result.checks.find(check=>check.name==='Long-document file hashes')?.sha256;
+    const before=pair(previous),after=pair(report);
+    if(!Array.isArray(before)||before.length!==2||!before.every(hash=>/^[a-f0-9]{64}$/.test(hash))||
+      JSON.stringify(before)!==JSON.stringify(after))throw Error('Long-document Markdown or sidecar changed across Android restart');
+  }
   console.log('PASS actual Android instrumentation: ' + label);
 }
 try{

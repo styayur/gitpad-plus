@@ -66,7 +66,7 @@ void(async()=>{
     const originalSend=window.HybridWebView.SendRawMessage.bind(window.HybridWebView);
     window.HybridWebView.SendRawMessage=message=>{
       try{const request=JSON.parse(message);if(request.method==='documents.save'){
-        const params=request.params,record={requestId:request.requestId,bodyLength:params.body.length,blocks:params.blocks.length,payloadLength:message.length,invalidRanges:params.blocks.filter(block=>block.start<0||block.end<block.start||block.end>params.body.length).length,duplicateIds:params.blocks.length-new Set(params.blocks.map(block=>block.id)).size,started:performance.now()};saves.push(record);saveRequests.set(request.requestId,record);
+        const params=request.params,record={requestId:request.requestId,documentId:params.id,bodyLength:params.body.length,blocks:params.blocks.length,payloadLength:message.length,invalidRanges:params.blocks.filter(block=>block.start<0||block.end<block.start||block.end>params.body.length).length,duplicateIds:params.blocks.length-new Set(params.blocks.map(block=>block.id)).size,started:performance.now()};saves.push(record);saveRequests.set(request.requestId,record);
       }}catch{/* Diagnostics cannot replace the actual transport result. */}
       originalSend(message);
     };
@@ -363,10 +363,23 @@ void(async()=>{
       const previous=document.querySelector('.milkdown .ProseMirror');start=performance.now();NativeAcceptance.openUri('gitpadplus://note/'+fixture.longDocumentId);
       const editor=await until(()=>{const node=document.querySelector('.milkdown .ProseMirror');return node!==previous&&node?.isConnected&&document.querySelector('[role=tab][aria-selected=true]')?.title===fixture.longDocumentId&&node.querySelectorAll('p').length>=10000&&node.textContent.length>=150000?node:null;},'native long-document editor',360);
       const openLongDocumentMs=performance.now()-start;
+      // The editor DOM and its initial Saved label can appear before editor.create()
+      // assigns IDs to the generated document's initially empty sidecar.
+      let acknowledged;
+      if(phase==='performance'){
+        acknowledged=await until(()=>{
+          const save=saves.find(item=>item.documentId===fixture.longDocumentId);
+          if(save?.error)throw Error('Long-document save rejected: '+JSON.stringify(save.error));
+          return Number.isSafeInteger(save?.revision)?save:null;
+        },'long-document save acknowledgement',360);
+        check('Native save accepted the complete block set',acknowledged.blocks>=10000&&!acknowledged.duplicateIds&&!acknowledged.invalidRanges);
+      }
       await until(()=>savedPrimary(),'long-document identities saved',360);
       const source=await rpc('documents.load',{id:fixture.longDocumentId});
       check('Long document retains its 250000 UTF-16 source units',source.body.length===250000);
       check('Long-document block identities persisted',source.sidecar.blocks.filter(block=>!block.deleted).length>=10000);
+      if(acknowledged)check('Reload matches the acknowledged revision',source.sidecar.revision===acknowledged.revision);
+      checks.push({name:'Long-document file hashes',sha256:JSON.parse(NativeAcceptance.sourcePairDigest(fixture.longDocumentId,false))});
       NativeAcceptance.hideKeyboard();editor.querySelector('p').scrollIntoView({block:'center'});await wait(500);NativeAcceptance.screenshot('long-document-1000-notes-native');
       checks.push({name:'Native performance measurements',scope:'Single observed emulator run; fixture generation excluded; not physical-device latency',notes:notes.length,fixtureSearchResults:found.length,longUtf16Length:source.body.length,paragraphs:editor.querySelectorAll('p').length,listMs,searchMs,openLongDocumentMs,memory:JSON.parse(NativeAcceptance.memory())});
     }else if(phase==='features'||phase==='features-default'){
