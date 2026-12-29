@@ -1,4 +1,4 @@
-name: Verify uploaded Alpha candidate (no publication)
+name: Build or verify release candidate (no publication)
 on:
   workflow_dispatch:
     inputs:

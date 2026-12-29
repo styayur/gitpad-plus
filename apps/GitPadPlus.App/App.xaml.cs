@@ -18,7 +18,7 @@ public partial class App : Application
     {
         StartupTrace.Mark("window.requested");
         var page = new MainPage();
-        var window = new Window(page) { Title = "GitPad+ · 0.1.0-alpha.3", Width = 1200, Height = 850 };
+        var window = new Window(page) { Title = "GitPad+ · 0.1.0", Width = 1200, Height = 850 };
         window.Stopped += (_, _) => page.RequestFlush();
         window.Destroying+=(_,_)=>page.Detach();
 #if WINDOWS

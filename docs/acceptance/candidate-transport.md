@@ -4,7 +4,7 @@ The permanent Android identity is retained in the local DPAPI backup and the res
 
 ## Flow
 
-1. After merge, use exact clean main with successful corresponding CI. Download the official `actions/upload-artifact` compiled uploader at the commit/path in `scripts/candidate-upload-tool.json` into a separate tool directory. Retain its MIT license. Verify the recorded SHA-256 before execution; the helper checks it again. This is the same pinned action already used by repository CI, not a global software installation or a new application dependency.
+1. After merge, use exact clean main with successful corresponding CI. Download the official `actions/upload-artifact` compiled uploader at the commit/path in `scripts/candidate-upload-tool.json` into a separate tool directory. Retain its MIT license. Save the unmodified uploader as `upload.cjs` under an ES module project. Verify the recorded SHA-256 before execution; the helper checks it again. This is the same pinned action already used by repository CI, not a global software installation or a new application dependency.
 2. Run a transport-only check before final candidate builds:
 
    ```powershell

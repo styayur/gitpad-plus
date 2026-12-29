@@ -1,0 +1,15 @@
+{
+  "version": "0.1.0",
+  "authorizedBy": "project owner",
+  "followUp": "0.1.1 — Assurance",
+  "checks": {
+    "androidArm64PhysicalDevice": "WAIVED",
+    "humanChineseIme": "WAIVED",
+    "independentHumanExperienceReview": "WAIVED",
+    "windowsFullCompatibilityMatrix": "WAIVED",
+    "windowsCrossDpi": "WAIVED",
+    "windowsPostRebootColdStart": "WAIVED",
+    "windowsOriginalEightHours": "WAIVED",
+    "additionalTwentyFourHours": "WAIVED"
+  }
+}

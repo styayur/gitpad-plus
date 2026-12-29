@@ -2,9 +2,11 @@
 
 The native MAUI shell uses platform CalendarView handlers and a local HybridWebView. Vite packages React/Milkdown assets with relative URLs. No runtime website is required. The exact MAUI transport source is vendored with its MIT notice. Windows uses single-instance activation forwarding, Mica Alt and an Acrylic calendar flyout. Android routes initial/new intents after the editor-ready handshake. Actual native qualification and package-specific limits are recorded in the acceptance report.
 
+Foundation distributes a self-contained Windows x64 host and an experimental Android APK. Both use the same Core and packaged editor. The native shell still needs WebView2 on Windows. The [release policy](acceptance/v0.1.0.md) binds each binary to its source commit and records platform coverage separately.
+
 The portable Core groups domain identities, frontmatter, storage, index and protocol in one small independently testable assembly. SQLite is a projection; Markdown/Sidecar pairs are authoritative. The test-only ASP.NET host calls the same Bridge and VaultStore rather than replacing them with browser localStorage.
 
-Web modules separate the Markdown AST/source mapper, editor state/identity, anchors, RPC transport, plugin host and React shell. The SDK has no imports from host internals. Official plugins consume it like other trusted modules. Only reviewed packaged modules may execute in this alpha; capability wrappers do not sandbox JavaScript sharing the same realm.
+Web modules separate the Markdown AST/source mapper, editor state/identity, anchors, RPC transport, plugin host and React shell. The SDK has no imports from host internals. Official plugins consume it like other trusted modules. Only reviewed packaged modules may execute in Foundation. Capability wrappers do not sandbox JavaScript sharing the same realm.
 
 DocumentSession is a per-note single-writer queue. It snapshots edits, sends the previous acknowledged revision/hash, retains a newer buffer during delayed saves and reports errors without dropping content. The WebView admits at most two reads per group. Writes, plugin invocations, recovery and unknown calls are exclusive FIFO barriers. An interactive read can pass an image inside a group with at most three consecutive promotions. The vault gate still protects file operations. Only documents.search is replaceable while queued. Superseded requests receive an error with their own request ID. A timeout/cancellation cannot undo a committed native operation; reload before retrying uncertain writes.
 

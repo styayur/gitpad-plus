@@ -37,7 +37,7 @@ Authoritative CI entrypoints:
 - `.github/workflows/android.yml` — Hosted signed Android regression, locked native dependency preflight and explicit lock refresh
 - `.github/workflows/candidate-upload.yml` — Receive local candidate (no release)
 - `.github/workflows/ci.yml` — CI
-- `.github/workflows/release.yml` — Build immutable native packages or independently verify uploaded Alpha evidence (no publication)
+- `.github/workflows/release.yml` — Build immutable native packages or independently verify uploaded release evidence (no publication)
 
 Platform-specific, real-device, signing, paid-provider and Windows-native tests must run on their appropriate runners. A Linux Codespace result is not evidence for those tests.
 

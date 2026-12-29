@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.0 — Foundation
+
+- Ship Windows x64 as the primary desktop package and a signed experimental Android APK (versionCode 5, target SDK 37). Keep the application ID, vault formats and signing identity.
+- Page large catalogs and search results, load calendar counts separately and defer offscreen image reads. Reduce repeated document and bridge work while editing.
+- Preserve both writers across pane changes, restore date navigation after opening links and recover blocked Windows writes. Rebuild search after index repair.
+- Use locked .NET 11 native graphs, bundled third-party texts and a build receipt for both distribution packages.
+- Document [validation limits and one-time waivers](docs/acceptance/v0.1.0.md), including unverified hardware and the remaining long-document latency gap. Git remote sync remains unavailable.
+
 ## 0.1.0-alpha.3 — Instant Workspace
 
 - Moved vault opening and the RPC bridge off the UI thread and created the WebView in parallel, so the first editable frame no longer waits for the full index refresh. Measured wall-clock medians: empty vault cold start 2.69 s → 1.93 s, 1,000-note vault cold start 4.29 s → 2.37 s (in-process −44.8%), 1,000-note first start 19.50 s → 9.73 s (single sample per build, directional only) on the recorded host; in-process medians and run counts are in `docs/acceptance/v0.1.0-alpha.3.md`.

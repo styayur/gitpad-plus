@@ -1,32 +1,22 @@
-# GitPad+ v0.1.0-alpha.3 — Instant Workspace candidate
+# v0.1.0 — Foundation
 
-This iteration shortens the Windows launch path and rebuilds the Android shell as a fixed-viewport Zero-Scroll workspace. The Markdown + UUIDv7 sidecar vault format, plugin data and workspace restoration are unchanged from alpha.2; versionCode is 3. The existing alpha.1 and alpha.2 releases are preserved.
+GitPad+ is a local Markdown journal. Choose a date, open two notes side by side, link a passage and reopen the workspace to search it. This release improves large-vault navigation, incremental editing, image loading and recovery from interrupted or blocked writes. Existing Markdown, UUIDv7 sidecars and plugin data retain their formats.
 
-## Windows startup
+## Install or upgrade
 
-Vault opening and the plugin RPC bridge now initialize off the UI thread while the WebView is created in parallel, and the SQLite index refresh is incremental: unchanged Markdown/sidecar pairs are no longer re-read on every launch, and externally deleted notes drop out. On the recorded Windows 11 x64 host, wall-clock medians from immediately before process creation to the first editor/app-ready mark were:
+**Back up the entire vault first**, including hidden metadata and attachments. Close the old application before switching versions. Avoid concurrent edits to live source pairs. The app keeps local, unencrypted data. Git remote sync and remote backups are unavailable.
 
-- Empty vault, process-cold with a warm WebView2 profile: 2.69 s → 1.93 s.
-- 1,000-note vault, process-cold: 4.29 s → 2.37 s.
-- 1,000-note vault, first start with a fresh WebView2 profile and no index: 19.50 s → 9.73 s.
-- Empty vault, first start with a fresh profile: 9.51 s → 9.23 s, where WebView2 first initialization dominates.
+- **Windows x64 · primary** — Extract all of [the ZIP](https://github.com/styayur/gitpad-plus/releases/download/v0.1.0/GitPadPlus-Windows-x64.zip) into a fresh writable folder and run `GitPadPlus.App.exe`. Requires Windows 10 build 19041 or newer and Evergreen WebView2. The .NET and Windows App SDK runtimes are bundled. The EXE is **unsigned**. Windows 11 x64 is the tested host. Keep your vault when removing old program files.
+- **Android · experimental** — Install [the signed APK](https://github.com/styayur/gitpad-plus/releases/download/v0.1.0/GitPadPlus-Android-Release.apk) over the existing app without uninstalling or clearing storage. It uses `io.github.styayur.gitpadplus`, versionCode 5, API 26 minimum, target 37 and arm64-v8a / x86_64. Emulator coverage is limited to x86_64 API 36. The signing certificate SHA-256 is `4fe4a85c853243d9d7c1b0dc421b5786f1bb89a91f22f8c691fe6840824e9fd0`.
 
-These are single-host sequential samples, not post-reboot cold starts; the OS file cache and WebView2 services are not dropped. The 40%/50% targets were aspirations, not gates.
+Check the download with `Get-FileHash -Algorithm SHA256 <file>` against [SHA256SUMS.txt](https://github.com/styayur/gitpad-plus/releases/download/v0.1.0/SHA256SUMS.txt). The attached `build-receipt.json` identifies the build and both packages. See [acceptance.json](https://github.com/styayur/gitpad-plus/releases/download/v0.1.0/acceptance.json) for exact package checks and [the validation scope](https://github.com/styayur/gitpad-plus/blob/v0.1.0/docs/acceptance/v0.1.0.md) for inherited results. Upgrade exercises use the public Alpha.2 baseline.
 
-## Android Zero-Scroll workspace
+## Limits and safe use
 
-The fixed viewport keeps bottom navigation (Calendar / Write / Search / More) on screen; the calendar shows a full month with day lists, and search, settings, plugins, trash and recovery remain reachable as categorized pages. Two documents switch in portrait, wide screens from 1100 px get two columns, and navigation, command-dock and action targets are at least 48 dp; the full-month calendar keeps compact day cells so the month fits a phone screen. Long documents still scroll normally. The adaptive/monochrome-capable calendar-document-time-node icon, now referenced from the launcher manifest in standard and round variants with legacy density fallbacks, and the matching splash replace the previous glyphs; the application ID and release signing identity are unchanged.
+If an external edit triggers Recovery, compare current, staged and previous copies before choosing one. Check links after reconciliation. Clear Local GitPad+ Data permanently removes managed notes, attachments, settings, plugin state and trash after confirmation. Bundled plugins are trusted and share the application context. Remote plugins, Git history, Graph, Canvas and end-to-end encryption are unavailable. Initial indexing and very large documents can be slow.
 
-## Packages and acceptance
+**WAIVED for v0.1.0 only** — ARM64 physical Android and hands-on Chinese IME validation, independent human experience review, the full Windows compatibility matrix, cross-DPI and post-reboot cold starts, and the original 8-hour and additional 24-hour Windows waits. Windows ran continuously for 5 h 11 min 55.7 s on the earlier validation build. Physical-device behavior, background restrictions and real IME composition remain unverified. These checks are on the v0.1.1 Assurance plan.
 
-For Windows x64, extract the entire ZIP into a writable new directory and run `GitPadPlus.App.exe`. The ZIP contains .NET and Windows App SDK components. Windows 10 build 19041 or newer and working Evergreen WebView2 are required; actual runtime testing is on Windows 11. The executable is unsigned. Optional local `gitpadplus://` registration uses `scripts/register-windows-uri.ps1` with the exact extracted executable path; existing unrelated registrations are refused.
+**中文提示**　Windows x64 为主要支持平台，解压整个 ZIP 后运行，需 WebView2，程序未签名。Android 为实验性支持，仅验证 x86_64 模拟器。升级前请备份完整笔记库，保留隐藏文件与附件。暂无远程同步。真机、中文输入法真人体验等一次性豁免见[验证范围](https://github.com/styayur/gitpad-plus/blob/v0.1.0/docs/acceptance/v0.1.0.md)。
 
-For Android, the signed Release APK targets API 36 with minimum API 26 and includes arm64-v8a and x86_64. For this candidate, Android runtime acceptance (emulator install, rotation/keyboard checks and alpha.2→alpha.3 overwrite-upgrade) is recorded as NOT_EXECUTED: no emulator or physical device is available on the build host. Build, signature and manifest badging were verified. Physical-device, battery-policy and Chinese IME composition checks remain unverified. The separately signed acceptance test APK is not a product asset.
-
-For this alpha.3 release only, the release owner waived native Android runtime acceptance (emulator and physical device), human experience review on a real phone, the full Windows compatibility matrix, and post-reboot/cleared-cache startup measurements; each is recorded as NOT_EXECUTED in the acceptance evidence. The corresponding gates are not edited or permanently weakened, and these checks return with the next release.
-
-Choose a date and create a note. Local save state appears in the status bar. Keep a backup of the entire vault, including sidecars and attachments; do not edit live source pairs concurrently. Check recovery before choosing how to reconcile an external change. Clear Local GitPad+ Data previews the app-managed contents and requires a separate permanent-deletion confirmation. It removes notes, attachments, index, workspace, settings, plugin state and local trash; it does not delete remote repositories or external vaults. Enabled plugins subsequently initialize fresh default state.
-
-Packaged plugins are trusted code sharing the application realm, not a security sandbox. Arbitrary downloaded JavaScript plugins, remote GitHub/GitLab synchronization, Graph, Canvas, Bases and E2EE are not implemented. Recorded local startup observations are not universal responsiveness guarantees. Unknown HTML/body frontmatter is preserved read-only.
-
-Original application source is AGPL-3.0-only. Your diary content does not inherit the application's source license. Third-party components retain their licenses; ship the complete offline notices and SPDX SBOM. Windows uses the x64-only downstream Win2D source rebuild documented in `third-party/win2d/README.md`, with independently retained MIT source, MSVC STL and runtime terms. This does not relicense Microsoft's original prebuilt package. Final candidate inventories, native acceptance and all release gates remain required. No stable-release or public-download verification is claimed.
+[Source at v0.1.0](https://github.com/styayur/gitpad-plus/tree/v0.1.0) is AGPL-3.0-only. Your notes remain yours. Third-party licenses are bundled with the apps and listed in the notices and SPDX inventory. Windows includes the documented [source-built Win2D revision](https://github.com/styayur/gitpad-plus/tree/v0.1.0/third-party/win2d).

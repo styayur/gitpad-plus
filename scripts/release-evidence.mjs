@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync, realpathSync, statSync, readdirSync } from 'node:fs';
 import { resolve, sep, isAbsolute } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { createHash } from 'node:crypto';
 import { inflateRawSync, crc32 } from 'node:zlib';
 import { execFileSync } from 'node:child_process';
@@ -11,7 +12,7 @@ const hash = value => createHash('sha256').update(value).digest('hex');
 const fail = message => { throw new Error('RELEASE BLOCKED: '+message); };
 
 // Read central-directory entries rather than trusting extensions or local headers.
-// ZIP64 is deliberately rejected: alpha packages must fit ordinary ZIP limits.
+// ZIP64 is deliberately rejected: release packages must fit ordinary ZIP limits.
 export function readZip(bytes) {
   let end=-1;
   for(let i=bytes.length-22;i>=Math.max(0,bytes.length-65557);i--)if(bytes.readUInt32LE(i)===0x06054b50&&i+22+bytes.readUInt16LE(i+20)===bytes.length){end=i;break;}
@@ -60,6 +61,12 @@ export function verifyEvidence(directory, sourceCommit, inspectApk=inspectAndroi
   directory=realpathSync(resolve(directory));
   const evidence=JSON.parse(readFileSync(resolve(directory,'acceptance.json'),'utf8'));
   if(evidence.schemaVersion!==2||evidence.version!==releaseVersion||!/^[a-f0-9]{40}$/.test(sourceCommit??'')||evidence.sourceCommit!==sourceCommit)fail('Commit/version/schema mismatch');
+  if(releaseVersion==='0.1.0'){
+    const waivers=JSON.parse(readFileSync(new URL('../eng/foundation-waivers.json',import.meta.url)));
+    if(!isDeepStrictEqual(evidence.waivers,waivers))fail('Incorrect Foundation waivers');
+    const identity=JSON.parse(readFileSync(new URL('../eng/android-signing.json',import.meta.url)));
+    if(evidence.android?.certificateSha256!==identity.certificateSha256)fail('Unexpected Android signing identity');
+  }else if(evidence.waivers!==undefined)fail('Foundation waivers apply only to 0.1.0');
   if(evidence.devices?.android?.kind!=='emulator'||evidence.devices.android.physicalDeviceVerified!==false||evidence.physicalDeviceVerified!==false)fail('Android acceptance must explicitly identify emulator-only scope');
   for(const platform of ['windows','android'])if(!evidence.devices?.[platform]?.description?.trim())fail('Missing real device description: '+platform);
   for(const gate of requiredGates){
@@ -82,6 +89,15 @@ export function verifyEvidence(directory, sourceCommit, inspectApk=inspectAndroi
   }
   const required={'GitPadPlus-Windows-x64.zip':'windows-zip','GitPadPlus-Android-Release.apk':'android-release-apk','SBOM.spdx.json':'sbom','THIRD_PARTY_NOTICES.md':'notices','RELEASE_NOTES.md':'release-notes'};
   for(const [name,role] of Object.entries(required))if(files.get(name)?.role!==role)fail('Missing release asset: '+name);
+  if(releaseVersion==='0.1.0'){
+    if(files.get('build-receipt.json')?.role!=='evidence')fail('Missing build receipt');
+    const receipt=JSON.parse(files.get('build-receipt.json').bytes);
+    if(receipt.build?.SHA!==sourceCommit||receipt.build.WORKFLOW_REF!=='styayur/gitpad-plus/.github/workflows/release.yml@refs/heads/main'||receipt.files?.length!==2)fail('Unexpected build receipt source');
+    for(const name of ['GitPadPlus-Windows-x64.zip','GitPadPlus-Android-Release.apk']){
+      const subject=receipt.files.find(item=>item.path===name);
+      if(subject?.sha256!==files.get(name).sha256||subject.size!==files.get(name).bytes.length)fail('Build receipt mismatch: '+name);
+    }
+  }
   const sbom=JSON.parse(files.get('SBOM.spdx.json').bytes);
   if(sbom.spdxVersion!=='SPDX-2.3'||!sbom.packages?.length||evidence.licenses?.scope!=='native-and-web')fail('Missing native/web SPDX inventory');
   if(!Array.isArray(evidence.licenses.unresolved)||evidence.licenses.unresolved.length)fail('Unresolved native redistribution review');
