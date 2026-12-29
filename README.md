@@ -2,9 +2,9 @@
 
 Write Markdown journal entries by date, edit two notes side by side and link to a paragraph or selection.
 
-[Download the alpha](https://github.com/styayur/gitpad-plus/releases) · [简体中文](README.zh-CN.md) · [First run](RELEASE_NOTES.md)
+[Download v0.1.0 — Foundation](https://github.com/styayur/gitpad-plus/releases/tag/v0.1.0) · [简体中文](README.zh-CN.md) · [Install and upgrade](RELEASE_NOTES.md)
 
-**Early alpha (v0.1.0-alpha.3).** Keep a separate backup of the entire vault. Windows ZIP builds are unsigned and require WebView2. Android evidence is limited to emulators. See the [package-specific checks](docs/acceptance/v0.1.0-alpha.3.md) before relying on a build.
+**Windows x64 is the primary platform.** Extract the complete unsigned ZIP and run `GitPadPlus.App.exe` with Evergreen WebView2 installed. **Android is experimental** and tested on an x86_64 emulator only. Back up the entire vault before upgrading. See the [verified scope, limits and one-time waivers](docs/acceptance/v0.1.0.md).
 
 ![Calendar and two open journal entries](docs/design/calm-precision/ui-v11/windows-two-pane-baseline.png)
 
@@ -38,7 +38,7 @@ pnpm test:ui
 
 The browser suite starts an isolated temporary .NET host and Vite, edits real files, then stops both processes. No persistent server is needed for either native application.
 
-To run `pnpm test:ui --headed` on a machine with a display, add the full browser with `pnpm exec playwright install --no-shell chromium`. It creates disposable test notes. Native prerequisites and candidate commands are in [BUILDING](docs/BUILDING.md). The [candidate release notes](RELEASE_NOTES.md) describe installation, first use and limits; they do not approve a public release.
+To run `pnpm test:ui --headed` on a machine with a display, add the full browser with `pnpm exec playwright install --no-shell chromium`. It creates disposable test notes. Native prerequisites and candidate commands are in [BUILDING](docs/BUILDING.md). The [release notes](RELEASE_NOTES.md) cover installation, first use and limitations.
 
 ## Architecture and data
 
@@ -48,7 +48,7 @@ See the [architecture](docs/ARCHITECTURE.md), [Calm Precision design](.interface
 
 Markdown in `Vault/Journal` and JSON in `Vault/.gitpad/anchors` are authoritative. SQLite is disposable. External Markdown modifications cause a recovery-required error instead of silently overwriting content; the Recovery interface compares current/staged/previous versions, archives every input, and applies explicitly chosen Markdown with stale-preview protection. Reconciled block links require repair rather than guessed relocation. Back up the whole vault before experimenting.
 
-Plugins are reviewed/bundled code in this alpha. The permission adapter is not a sandbox for arbitrary JavaScript; no remote plugin execution or marketplace exists. See [PLUGIN-SDK](docs/PLUGIN-SDK.md) and [SECURITY](docs/SECURITY.md).
+Plugins are reviewed/bundled code in Foundation. The permission adapter is not a sandbox for arbitrary JavaScript; no remote plugin execution or marketplace exists. See [PLUGIN-SDK](docs/PLUGIN-SDK.md) and [SECURITY](docs/SECURITY.md).
 
 ## License and contributing
 

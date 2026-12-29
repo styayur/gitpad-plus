@@ -9,6 +9,9 @@ param(
 )
 $ErrorActionPreference='Stop'
 $repo='styayur/gitpad-plus';$version=(Get-Content (Join-Path $PSScriptRoot '../package.json') -Raw|ConvertFrom-Json).version;$tag='v'+$version
+$foundation=$version -ceq '0.1.0'
+if(!$foundation -and $version -notmatch '^\d+\.\d+\.\d+-'){throw 'A new stable release needs its own acceptance policy'}
+$title=if($foundation){"$tag — Foundation"}else{"GitPad+ $tag — Early Alpha"}
 function Run([string]$Program,[string[]]$Arguments) {
     $gitRead=$Program -eq 'git' -and ($Arguments[0] -in @('ls-remote','rev-parse','status','remote','show-ref','cat-file') -or ($Arguments -join ' ') -eq 'fetch origin main --no-tags')
     $ghRead=$Program -eq 'gh' -and (($Arguments[0] -eq 'api' -and !($Arguments | Where-Object {$_ -in @('--method','-X','--field','-F','--raw-field','-f','--input')})) -or ($Arguments[0] -eq 'run' -and $Arguments[1] -eq 'list'))
@@ -48,9 +51,15 @@ try {
     if($remote -notmatch '^(https://github\.com/|git@github\.com:)styayur/gitpad-plus(\.git)?$'){throw 'Unexpected repository origin'}
     Run git @('fetch','origin','main','--no-tags') | Out-Host
     if((Run git @('rev-parse','origin/main')) -ne $commit){throw 'GitHub main does not match the candidate'}
-    $runs=Run gh @('run','list','--repo',$repo,'--workflow','ci.yml','--commit',$commit,'--limit','20','--json','headSha,conclusion,status,url') | ConvertFrom-Json
+    $runs=Run gh @('run','list','--repo',$repo,'--workflow','ci.yml','--branch','main','--commit',$commit,'--limit','20','--json','headSha,conclusion,status,url') | ConvertFrom-Json
     $ci=$runs | Where-Object {$_.headSha -eq $commit -and $_.status -eq 'completed' -and $_.conclusion -eq 'success'} | Select-Object -First 1
     if(!$ci){throw 'No successful corresponding GitHub CI run'}
+    if($foundation){
+        $scans=Run gh @('api',"repos/$repo/actions/runs?branch=main&head_sha=$commit&per_page=100",'--jq','.workflow_runs[] | select(.path=="dynamic/github-code-scanning/codeql" and (.event=="dynamic" or .event=="push") and .head_repository.full_name=="styayur/gitpad-plus") | @json')
+        $scan=$scans | ForEach-Object {$_ | ConvertFrom-Json} | Select-Object -First 1
+        if(!$scan -or $scan.head_sha -ne $commit -or $scan.conclusion -ne 'success'){throw 'No successful CodeQL push scan at the Foundation commit'}
+        Write-Host "CodeQL: $($scan.html_url)"
+    }
     $env:SOURCE_COMMIT=$commit
     Run node @('scripts/release-gate.mjs',$candidate) | Out-Host
     $manifestHash=(Get-FileHash -LiteralPath (Join-Path $candidate 'SHA256SUMS.txt') -Algorithm SHA256).Hash.ToLowerInvariant()
@@ -79,24 +88,33 @@ try {
         Write-Host "$name : $($file.Length) bytes, SHA-256 $((Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant())"
     }
     Write-Host "Android certificate SHA-256: $($acceptance.android.certificateSha256)"
+    function Confirm-PublicRelease($Release) {
+        if($Release.draft -or $Release.prerelease -ne (!$foundation) -or $Release.tag_name -cne $tag -or $Release.name -cne $title){throw 'Public release metadata mismatch'}
+        if($foundation){
+            $latest=Run gh @('api',"repos/$repo/releases/latest") | ConvertFrom-Json
+            if($latest.id -ne $Release.id){throw 'Foundation is not Latest'}
+        }
+    }
     if($Publish){
         if(!$ApprovePublication){throw 'Explicit final publication approval is required'}
-        if(!$release -or !$release.prerelease -or !$state -or $state.releaseId -ne $release.id -or $state.sourceCommit -ne $commit -or $state.manifestSha256 -ne $manifestHash){throw 'No matching owned prerelease created by this process'}
+        if(!$release -or $release.prerelease -ne (!$foundation) -or $release.name -cne $title -or !$state -or $state.tag -cne $tag -or $state.releaseId -ne $release.id -or $state.sourceCommit -ne $commit -or $state.manifestSha256 -ne $manifestHash){throw 'No matching owned release created by this process'}
         $remoteTag=Run git @('ls-remote','origin',"refs/tags/$tag^{}")
         if(($remoteTag -split '\s+')[0] -ne $commit){throw 'Remote annotated tag points at the wrong commit'}
         Verify-Download $release
-        if(!$release.draft){Write-Host "Public pre-release re-download verified without mutation: $($release.html_url)";return}
-        Run gh @('release','edit',$tag,'--repo',$repo,'--draft=false','--prerelease') | Out-Host
+        if(!$release.draft){Confirm-PublicRelease $release;Write-Host "Public release re-download verified: $($release.html_url)";return}
+        $edit=@('release','edit',$tag,'--repo',$repo,'--draft=false')
+        if($foundation){$edit+=@('--prerelease=false','--latest')}else{$edit+='--prerelease'}
+        Run gh $edit | Out-Host
         $public=Run gh @('api',"repos/$repo/releases/$($release.id)") | ConvertFrom-Json
-        if($public.draft -or !$public.prerelease -or $public.tag_name -ne $tag){throw 'Public pre-release metadata verification failed'}
+        Confirm-PublicRelease $public
         Verify-Download $public
-        Write-Host "Public pre-release verified: $($public.html_url)"
+        Write-Host "Public release verified: $($public.html_url)"
         return
     }
     if(!$StageDraft){Write-Host 'Verification complete. No tag or release was created.';return}
     if(!$ApproveTag){throw 'Explicit annotated-tag approval is required'}
     if($release){
-        if(!$release.draft -or !$state -or $state.releaseId -ne $release.id -or $state.sourceCommit -ne $commit -or $state.manifestSha256 -ne $manifestHash){throw 'Existing release will not be overwritten'}
+        if(!$release.draft -or $release.prerelease -ne (!$foundation) -or $release.name -cne $title -or !$state -or $state.tag -cne $tag -or $state.releaseId -ne $release.id -or $state.sourceCommit -ne $commit -or $state.manifestSha256 -ne $manifestHash){throw 'Existing release will not be overwritten'}
         # An interrupted upload may be resumed only for the exact recorded draft.
     } else {
         $tags=Run git @('ls-remote','--tags','origin',"refs/tags/$tag","refs/tags/$tag^{}")
@@ -111,12 +129,14 @@ try {
             # failed push/draft creation can resume without replacing any tag.
             @{releaseId=$null;sourceCommit=$commit;tag=$tag;manifestSha256=$manifestHash} | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
         }
-        if(!$localExists){Run git @('tag','-a',$tag,$commit,'-m',"GitPad+ $tag verified early alpha") | Out-Host}
+        if(!$localExists){Run git @('tag','-a',$tag,$commit,'-m',$title) | Out-Host}
         if((Run git @('rev-parse',"refs/tags/$tag^{}")) -ne $commit -or (Run git @('cat-file','-t',"refs/tags/$tag")) -ne 'tag'){throw 'Recorded tag must be annotated and target the accepted commit'}
         if(!$tags){Run git @('push','origin',"refs/tags/$tag") | Out-Host}
         $remoteTag=Run git @('ls-remote','origin',"refs/tags/$tag^{}")
         if(($remoteTag -split '\s+')[0] -ne $commit){throw 'Remote annotated tag points at the wrong commit'}
-        Run gh @('release','create',$tag,'--repo',$repo,'--verify-tag','--draft','--prerelease','--title',"GitPad+ $tag — Early Alpha",'--notes-file',(Join-Path $candidate 'RELEASE_NOTES.md')) | Out-Host
+        $create=@('release','create',$tag,'--repo',$repo,'--verify-tag','--draft','--title',$title,'--notes-file',(Join-Path $candidate 'RELEASE_NOTES.md'))
+        if(!$foundation){$create+='--prerelease'}
+        Run gh $create | Out-Host
         $release=Run gh @('api',"repos/$repo/releases",'--jq',('.[] | select(.tag_name=="'+$tag+'")')) | ConvertFrom-Json
         @{releaseId=$release.id;sourceCommit=$commit;tag=$tag;manifestSha256=$manifestHash} | ConvertTo-Json | Set-Content -LiteralPath $statePath -Encoding utf8
     }

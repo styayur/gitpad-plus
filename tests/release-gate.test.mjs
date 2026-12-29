@@ -2,7 +2,7 @@
 // Synthetic unit fixtures; never native acceptance evidence.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs';
+import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -27,7 +27,10 @@ function fixture(){
     'SBOM.spdx.json':{role:'sbom',data:JSON.stringify({spdxVersion:'SPDX-2.3',packages:[{name:'synthetic fixture'}]})},
     'THIRD_PARTY_NOTICES.md':{role:'notices',data:'Synthetic unit fixture'},'RELEASE_NOTES.md':{role:'release-notes',data:'Synthetic unit fixture'},'test.log':{role:'evidence',data:'Synthetic unit fixture; no native acceptance performed'},
   };
-  const evidence={schemaVersion:2,version:'0.1.0-alpha.3',sourceCommit:sha,physicalDeviceVerified:false,devices:{windows:{description:'Synthetic Windows fixture'},android:{kind:'emulator',description:'Synthetic emulator fixture',physicalDeviceVerified:false}},gates:Object.fromEntries(requiredGates.map(gate=>[gate,{status:'passed',sourceCommit:sha,version:'0.1.0-alpha.3',logs:['test.log']}])),licenses:{scope:'native-and-web'},windows:{cleanExtractionTested:true,signature:'unsigned',packagedExecutableSha256:digest(exe)},android:{buildToolsVersion:'37.0.0',certificateSha256:'b'.repeat(64)}};
+  const evidence={schemaVersion:2,version:'0.1.0',sourceCommit:sha,physicalDeviceVerified:false,devices:{windows:{description:'Synthetic Windows fixture'},android:{kind:'emulator',description:'Synthetic emulator fixture',physicalDeviceVerified:false}},gates:Object.fromEntries(requiredGates.map(gate=>[gate,{status:'passed',sourceCommit:sha,version:'0.1.0',logs:['test.log']}])),licenses:{scope:'native-and-web'},windows:{cleanExtractionTested:true,signature:'unsigned',packagedExecutableSha256:digest(exe)},android:{buildToolsVersion:'37.0.0',certificateSha256:JSON.parse(readFileSync(new URL('../eng/android-signing.json',import.meta.url))).certificateSha256}};
+  evidence.waivers=JSON.parse(readFileSync(new URL('../eng/foundation-waivers.json',import.meta.url)));
+  const receipt={build:{SHA:sha,WORKFLOW_REF:'styayur/gitpad-plus/.github/workflows/release.yml@refs/heads/main'},files:Object.entries(assets).filter(([key])=>/\.(zip|apk)$/.test(key)).map(([path,{data}])=>({path,sha256:digest(data),size:data.length}))};
+  assets['build-receipt.json']={role:'evidence',data:JSON.stringify(receipt)};
   evidence.licenses.unresolved=[];
   function save(){
     evidence.files=Object.entries(assets).map(([path,value])=>{writeFileSync(join(directory,path),value.data);return {path,role:value.role,sha256:digest(value.data)};});
@@ -37,13 +40,22 @@ function fixture(){
   save();return {directory,sha,evidence,assets,save,cleanup:()=>rmSync(directory,{recursive:true,force:true})};
 }
 test('valid structural unit fixture reaches the independently injected APK inspector',()=>{const f=fixture();try{let called=false;verifyEvidence(f.directory,f.sha,()=>{called=true;});assert.equal(called,true);}finally{f.cleanup();}});
-const androidBadging="package: name='io.github.styayur.gitpadplus' versionCode='4' versionName='0.1.0-alpha.3'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\n";
+const androidBadging="package: name='io.github.styayur.gitpadplus' versionCode='5' versionName='0.1.0'\nminSdkVersion:'26'\ntargetSdkVersion:'37'\nnative-code: 'arm64-v8a' 'x86_64'\n";
 test('accepts actual aapt2 minimum-SDK field names with LF or CRLF',()=>{for(const badging of [androidBadging,androidBadging.replace('minSdkVersion','sdkVersion').replaceAll('\n','\r\n')])assert.doesNotThrow(()=>verifyAndroidBadging(badging));});
 test('rejects wrong Android SDK/ABI fields and Debug badging',()=>{for(const badging of [androidBadging.replace("minSdkVersion:'26'","minSdkVersion:'25'"),androidBadging.replace("targetSdkVersion:'37'","targetSdkVersion:'36'"),androidBadging.replace(" 'x86_64'",''),androidBadging+'application-debuggable\n'])assert.throws(()=>verifyAndroidBadging(badging),/SDK|Debug/);});
-test('rejects Windows ZIP entries that collide on a case-insensitive filesystem',()=>{const f=fixture();try{const entries=Object.fromEntries(readZip(f.assets['GitPadPlus-Windows-x64.zip'].data));entries['Microsoft.UI.Xaml.dll']='collision';f.assets['GitPadPlus-Windows-x64.zip'].data=zip(entries);f.save();assert.throws(()=>verifyEvidence(f.directory,f.sha,()=>{}),/case-colliding/);}finally{f.cleanup();}});
+test('rejects Windows ZIP entries that collide on a case-insensitive filesystem',()=>{const f=fixture();try{const entries=Object.fromEntries(readZip(f.assets['GitPadPlus-Windows-x64.zip'].data));entries['Microsoft.UI.Xaml.dll']='collision';const data=zip(entries);f.assets['GitPadPlus-Windows-x64.zip'].data=data;
+  const receipt=JSON.parse(f.assets['build-receipt.json'].data);
+  Object.assign(receipt.files.find(file=>file.path.endsWith('.zip')),{sha256:digest(data),size:data.length});
+  f.assets['build-receipt.json'].data=JSON.stringify(receipt);f.save();assert.throws(()=>verifyEvidence(f.directory,f.sha,()=>{}),/case-colliding/);}finally{f.cleanup();}});
 for(const [name,change,pattern] of [
+  ['waived device relabeled as passed',f=>{f.evidence.waivers.checks.androidArm64PhysicalDevice='passed';},/waivers/],
+  ['unauthorized waiver',f=>{f.evidence.waivers.checks.saveRecovery='WAIVED';},/waivers/],
+  ['missing waiver record',f=>{delete f.evidence.waivers;},/waivers/],
+  ['changed certificate pin',f=>{f.evidence.android.certificateSha256='b'.repeat(64);},/signing identity/],
+  ['missing build receipt',f=>{delete f.assets['build-receipt.json'];},/receipt/],
+  ['different package than receipt',f=>{f.assets['GitPadPlus-Android-Release.apk'].data=Buffer.from('changed');},/receipt mismatch/],
   ['wrong commit',f=>{f.evidence.sourceCommit='c'.repeat(40);},/Commit/],
-  ['wrong version',f=>{f.evidence.version='0.1.0';},/version/],
+  ['wrong version',f=>{f.evidence.version='0.1.0-alpha.3';},/version/],
   ['physical device mislabel',f=>{f.evidence.devices.android.kind='physical';},/emulator/],
   ['failed native gate',f=>{f.evidence.gates.windowsPackagedRuntime.status='not_run';},/windowsPackagedRuntime/],
   ['empty log',f=>{f.assets['test.log'].data='';},/empty/],

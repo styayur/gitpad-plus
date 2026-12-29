@@ -6,7 +6,7 @@ Machine-readable outputs: artifacts/vitest.xml, artifacts/dotnet/core.trx, artif
 
 VSTest needs a loopback socket. Chromium requires browser-process permissions and Linux shared libraries. Use the platform-approved execution context when the restricted sandbox denies these capabilities. Do not skip assertions to work around it.
 
-The suites exercise interrupted saves, revision/hash conflicts, source fidelity, duplicate anchors, UTF-16/emoji offsets, Y.Doc continuity, block edits/moves/splits/merges/copies, plugin cleanup/permission errors and clear-path protections. Browser tests do not cover Android IMEs, actual native lifecycle, native material rendering, signing or package installation. Those remain explicit release gates.
+The suites exercise interrupted saves, revision/hash conflicts, source fidelity, duplicate anchors, UTF-16/emoji offsets, Y.Doc continuity, block edits/moves/splits/merges/copies, plugin cleanup/permission errors and clear-path protections. Browser tests do not cover Android IMEs, actual native lifecycle, native material rendering, signing or package installation. These checks require separate native evidence. See the [one-time Foundation policy](acceptance/v0.1.0.md) for the exact exclusions and the required Android emulator run.
 
 See docs/acceptance/v0.1.0-alpha.1.md for actual executed results and docs/PRODUCT-SPEC.md for the complete checklist. Preserve failed probes; do not relabel them as final acceptance.
 

@@ -2,9 +2,9 @@
 
 按日期写 Markdown 日记，并排编辑两篇笔记，链接到具体段落或选区。
 
-[下载预发布版](https://github.com/styayur/gitpad-plus/releases) · [English](README.md) · [首次使用](RELEASE_NOTES.md)
+[下载 v0.1.0 — Foundation 正式版](https://github.com/styayur/gitpad-plus/releases/tag/v0.1.0) · [English](README.md) · [安装与升级](RELEASE_NOTES.md)
 
-**早期测试版 v0.1.0-alpha.3。** 请另行备份整个笔记库。Windows ZIP 未签名，需要 WebView2。Android 验证仅限模拟器，各安装包的实测范围见[验收报告](docs/acceptance/v0.1.0-alpha.3.md)。
+**主要支持 Windows x64。** 需安装 Evergreen WebView2，将未签名的 ZIP 完整解压后运行 `GitPadPlus.App.exe`。**Android 为实验性支持**，仅在 x86_64 模拟器上验证。升级前请另行备份完整笔记库。参阅[验证范围、已知限制和一次性豁免](docs/acceptance/v0.1.0.md)。
 
 ![日历与同时打开的两篇日记](docs/design/calm-precision/ui-v11/windows-two-pane-baseline.png)
 
