@@ -1,8 +1,10 @@
 # GitPad+ UI v1.1 closeout
 
-## Implemented
+This report covers the development builds tested for [PR #6](https://github.com/styayur/gitpad-plus/pull/6). For the later A/B document switch and bottom navigation, see the [mobile workspace](.interface-design/system.md#mobile-workspace). The [Foundation acceptance record](docs/acceptance/v0.1.0.md) covers the distributed packages.
 
-Branch `ui/mobile-workflow-v1.1` starts from main `63070c81c99f90cd4e46a7ce4d700ace2d08b5fa`. The existing alpha tag and public prerelease predate this work. PR [#6](https://github.com/styayur/gitpad-plus/pull/6) isolates the mobile workflow, recoverable trash and exit diagnostics. This report distinguishes development-probe acceptance from release qualification.
+## Implementation
+
+Branch `ui/mobile-workflow-v1.1` starts from main `63070c81c99f90cd4e46a7ce4d700ace2d08b5fa`. The existing alpha tag and public prerelease predate this work. The branch isolates the mobile workflow, recoverable trash and exit diagnostics. This report distinguishes development-probe acceptance from release qualification.
 
 Mobile writing keeps the existing editable title and one action row. Calendar, Settings, Save, Image and More share that row; Settings and Image overflow below 361px. Calendar offers Back to writing. The existing plugin-owned command strip docks to the resized viewport with status above it. Native Resize and SafeArea own IME compensation. Formatting follows the last focused editor without rebuilding it. The secondary pane has compact mobile Save/Close controls and status in the footer.
 
@@ -14,9 +16,9 @@ Restore errors distinguish an occupied identity, changed retained data/destinati
 
 Windows adds optional `GITPAD_EXIT_TRACE` phase and dispatcher measurements. Tracing is disabled normally and records no document text or credentials. The sampler observes visibility and waits for the OS process handle to signal, records build hashes, UTC/monotonic clock correlation and observer lag, and computes median/nearest-rank P95/maximum. A startup window handle can change, so visibility is armed only after a visible current handle is observed. No shutdown kill, skipped save or fixed-delay workaround was added. No operational exit-latency fix is claimed.
 
-## Automated Tested
+## Automated tests
 
-- Current local TypeScript, ESLint, 52 Vitest and 23 release/provenance/transport tests passed.
+- Local TypeScript, ESLint, 52 Vitest and 23 release/provenance/transport tests passed.
 - Core 52 passed, including exact source pairs and anchors, repeated restore/restart, simulated interrupted stages, conflicting targets, unrelated-note startup, retry after committed restore, actual RPC rejection of dirty/stale/duplicate deletes with safe restore replay, and contextual restore-conflict messages retaining both source pairs.
 - Four real restore subprocess terminations passed at `RestoreStaged`, `RestoreMarkdownReplaced`, `RestoreSidecarReplaced` and `RestoreCommitted`. Each fixture contains Unicode prose, a block UUID, a selection anchor and a tag. Restart recovered identical Markdown/sidecar bytes and the original indexed identity. This probe is now part of portable CI. [Process evidence](docs/design/calm-precision/ui-v11/restore-process-faults.json)
 - The focused batched-pointer browser regression passed. The test protects the native-discovered swipe race.
@@ -27,9 +29,9 @@ Windows adds optional `GITPAD_EXIT_TRACE` phase and dispatcher measurements. Tra
 - Earlier local browser failures remain recorded: an image-case context teardown timeout after 44 passes (focused rerun passed), an early second-pane recycle attempted before its initial save (both safety cases passed after correcting setup), and a loopback navigation/startup timeout in a later focused run. Timeout limits were not raised to hide failures.
 - The updated Windows development build compiled with zero warnings/errors. Android product probe 3 and test instrumentation compiled and passed signature checks. Instrumentation is a separate test-only APK and must never be distributed as a product asset.
 
-Local detailed logs are retained under `artifacts/ui-v11-*` and the dedicated acceptance root `E:\GitPadPlus-Acceptance\ui-v11-20261105`. Final-head CI and final release-package checks remain separate.
+Local logs were retained under `artifacts/ui-v11-*` and in a separate acceptance directory. Final-head CI and final release-package checks remain separate.
 
-## Native Verified
+## Native checks
 
 ### Android
 
@@ -47,7 +49,7 @@ Rendered review followed `interface-design` against the saved native frames and 
 
 ### Windows
 
-Computer Use clicked the real native X after a fresh target/screenshot observation. The user's later explicit Computer Use instruction superseded the earlier operator-only handoff. No terminal, browser, Codex or authentication UI was controlled. All vaults were synthetic.
+Desktop automation checked the on-screen target before clicking the native window’s close button. All vaults were synthetic.
 
 The corrected idle-host run used Windows build 26200, 16 logical processors, approximately 10.6 GiB initially free RAM and 1% captured CPU load. Android and builds were stopped. Product assembly SHA-256 `dab032b0661dd0ecbf2f392d79e6f30a1c4b52761c89c4552b1821cefe7d2956`. Each scenario retains its own environment, source hashes, trace and samples. The table measures the native close event to the kernel exit timestamp; physical mouse dispatch time is outside that boundary.
 
@@ -70,7 +72,7 @@ The earlier samples include a 3835.90ms empty close and a 2614.84ms image close.
 
 Three additional image-note controls disabled exit tracing. The real native X click API call start to kernel exit measured 376/379/378ms, with all exit codes zero. This boundary includes input-dispatch overhead and cannot be directly subtracted from the native close-event measurements to attribute profiling cost. A conservative PID-only check of one recorded app/WebView2 tree also found no survivors. The controls did not reproduce the multi-second tail and do not establish its cause. [Control records](docs/design/calm-precision/ui-v11/windows-exit-no-trace/summary.json)
 
-## Not Verified
+## Unverified on this branch
 
 - The reported intermittent multi-second Windows exit cause is unresolved. No application performance fix, eliminated UI-thread stall, production percentile or before/after improvement is claimed. A reproducible slow event with native/runtime profiling remains needed before choosing a teardown change.
 - Physical mouse dispatch latency, exhaustive WebView2 residue across every run, sustained repeated-close reentrancy, and save completion under every external conflict were not established by these samples.
@@ -78,16 +80,16 @@ Three additional image-note controls disabled exit tracing. The real native X cl
 - Final universal AOT Android and distributable Windows packages from an accepted exact main SHA remain unqualified. Development probes do not satisfy final package provenance/runtime gates.
 - Final exact-main source/license/security evidence and full 17-gate package qualification must bind to the final packages. Branch CI and initial checkpoint results are not substitutes for exact-main release evidence.
 
-## Blocked
+## Blockers at the time of review
 
-There is no current desktop-input authorization blocker. Native tests use synthetic vaults and the existing signing identity. Publication remains gated by final source/package qualification and the unresolved Windows long-tail investigation. No release approval is inferred from development-probe success.
+Desktop input was authorized for these tests. Native tests used synthetic vaults and the existing signing identity. Publication remains gated by final source/package qualification and the unresolved Windows long-tail investigation. No release approval is inferred from development-probe success.
 
-On 2026-11-09, main advanced to `4fcaa0e077a84568f2bd2c56f7312840094e5eb7` with repository governance only; it was merged without product changes. The enforced [portfolio gate run](https://github.com/styayur/gitpad-plus/actions/runs/42598134334) evaluated head `161822e30df4351ff3e5d1610a44d2bbe7295c19` as R4 (171 files / 4,144 changed lines). Its decision was `FAILED_EVIDENCE_MISSING`, and independent AI review was `NOT_VERIFIED` with `AI_REVIEW_INPUT_TOO_LARGE`. R4 also requires manual review, a specialist adapter and explicit maintainer authorization. These are not satisfied by this implementation report or by a passing static-review job. No approval label or gate bypass was applied. The portable CI job now names its existing build, tests and security roles so the gate can discover the actual checks; its commands and thresholds are unchanged. Final-head checks remain available through the PR, without substituting an earlier commit's results.
+On 2026-11-09, main advanced to `4fcaa0e077a84568f2bd2c56f7312840094e5eb7` with a governance update. Merging that update left the product unchanged. The enforced [portfolio gate run](https://github.com/styayur/gitpad-plus/actions/runs/42598134334) evaluated head `161822e30df4351ff3e5d1610a44d2bbe7295c19` as R4 (171 files / 4,144 changed lines). Its decision was `FAILED_EVIDENCE_MISSING`, and independent AI review was `NOT_VERIFIED` with `AI_REVIEW_INPUT_TOO_LARGE`. At that time, R4 also required manual review, a specialist adapter and explicit maintainer authorization. Neither this report nor the static review met those conditions. The [contributor instructions](AGENTS.md) now describe that gate as retired. No approval label or gate bypass was applied. The portable CI job named its existing build, tests and security roles so the gate could discover the actual checks. The commands and thresholds stayed the same. Final-head checks remain available through the PR, without substituting an earlier commit's results.
 
 A fresh signed Android development probe was built from clean product head `456e1ef49198368244ecf05f29f386c15f9444cf` before the governance merge. APK size is 18,794,865 bytes and SHA-256 is `a8f7603ebd9ebd8a7a1657e56116ce3d8a7c605c00515b5276ac83cb10566e5e`; the installed APK hash matched. Its embedded JavaScript and CSS contain the final scoped Trash error UI. This build/installation verification does not qualify final-package runtime acceptance; probe-3 results above retain their original scope. New host/emulator runs must retain their own results, including cold-start environment failures.
 
-## Release Impact
+## Release implications for UI v1.1
 
 Both affected platform packages and their native evidence must be regenerated after final integration. The existing public alpha assets and annotated tag remain tied to their earlier accepted source. Do not replace them with branch probes or retag that release.
 
-The 17 release gates remain authoritative for the next accepted package set: source, reproducible builds, signatures, native runtime/features, source fidelity, anchors/recovery, plugins, safe clear, security, licenses/provenance and downloaded asset verification must remain traceable. This mission does not authorize a new tag or public Release. The already published alpha version requires explicit future version/publication handling.
+The next package set still had to meet all 17 release gates, with evidence for source, reproducible builds, signatures, native runtime and features, source fidelity, anchors and recovery, plugins, safe clear, security, licenses, provenance and downloaded assets. This review granted no approval for a new tag or public release. A later release required its own version and publication decision.

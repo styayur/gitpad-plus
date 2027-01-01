@@ -34,7 +34,7 @@ The native Windows high-contrast captures below were taken after applying the OS
 ![Final native Windows light workspace](screenshots/after-windows-light.jpg)
 ![Final native Windows dark workspace](screenshots/after-windows-dark.jpg)
 
-The Android baseline is a historical actual `969c8af` native capture from the earlier acceptance run, not a recreation using today's fixture. It shows the former duplicated native status/header and ungrouped settings. The new native screenshots are captured separately on this branch.
+The Android baseline comes from an earlier native acceptance run at `969c8af` with a different fixture. It shows the former duplicated native status/header and ungrouped settings. The newer frames come from the redesign branch.
 
 ![Historical native Android baseline](screenshots/before-android-settings-historical-969c8af.png)
 
@@ -46,7 +46,7 @@ The Android baseline is a historical actual `969c8af` native capture from the ea
 
 ## Interface-design review
 
-Method: `Dammyjay93/interface-design`, pinned at `2f9be3206855bcb2d1d0af262c8bae25cba6658d`; SKILL.md, design-review and design-deslop command instructions. This is an agent review using independent visual lenses, not a claim of independent human or subagent approval. It reviews against GitPad+'s own Calm Precision intent.
+The automated review used `design-review` and `design-deslop` from `Dammyjay93/interface-design` at `2f9be3206855bcb2d1d0af262c8bae25cba6658d` to assess GitPad+ against the Calm Precision design. It provided no independent human or second-agent approval.
 
 | Lens | Rendered finding and decision |
 |---|---|
@@ -57,7 +57,7 @@ Method: `Dammyjay93/interface-design`, pinned at `2f9be3206855bcb2d1d0af262c8bae
 | States and polish | Real focus rings, modal focus cycling/return, Escape, disabled plugin operations and a textual pending state are implemented. Native DPI, inset and title-theme failures found during review are documented and fixed rather than masked by screenshots. |
 | Structure and content | Real HTML buttons/select/details/dialog are reused. `Icon`, `CommandLabel`, `NoteActions` and `Modal` own repeated patterns. Commands keep accessible names and plugin ownership. Status text is real; no artificial sync indicators. |
 
-Design-deslop, scoped to this branch:
+Changes on the redesign branch
 
 | Category | Before | After |
 |---|---|---|
@@ -70,12 +70,10 @@ Design-deslop, scoped to this branch:
 | Feedback | Fast plugin toggles accept another change mid-write | Serialized operation, disabled controls and live pending text |
 | Shell | Duplicate native Calendar/status chrome | One Web navigation and status system, with native picker retained |
 
-The swap/squint/signature/token checks support the direction: time-specific navigation survives across five locations, the page dominates writing, colors communicate selection, and token vocabulary identifies journal/page/date roles. Native HTML selects and the compact desktop date target sizes are deliberate project decisions, not dashboard-template defects. Remaining platform validation limits are stated in the acceptance record.
-
-Review verdict: the rendered Web workspace meets the Calm Precision design direction. Native runtime acceptance is a separate gate, tracked below; this verdict does not substitute for those checks.
+The review found that date cues remained visible in five places and the page drew the eye while writing. The design retained native HTML selects and compact desktop date targets. The Web layout met the design goals. Native testing and its limits are recorded separately.
 
 ## Validation record
 
 See [acceptance.md](acceptance.md) and [source-pair-comparison.json](source-pair-comparison.json). Screenshots contain synthetic acceptance notes only. Raw local build/test artifacts remain under `artifacts/ui-02-11-2026`; profiles, vaults, signing material and large build outputs are not committed.
 
-Earlier actual Windows DPI review captures: [100%](screenshots/after-windows-100-dpi.jpg), [125%](screenshots/after-windows-125-dpi.jpg), [150%](screenshots/after-windows-150-dpi.jpg). These precede the final caption foreground correction; final Windows captures above show that correction at restored 200%. [Screenshot hashes](screenshot-hashes.json) identify every committed capture.
+The earlier Windows DPI captures at [100%](screenshots/after-windows-100-dpi.jpg), [125%](screenshots/after-windows-125-dpi.jpg) and [150%](screenshots/after-windows-150-dpi.jpg) predate the caption foreground correction. The final Windows captures above show the correction at the restored 200% scale. [Screenshot hashes](screenshot-hashes.json) identify the captures in the `screenshots` directory.

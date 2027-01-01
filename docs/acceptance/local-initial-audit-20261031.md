@@ -10,4 +10,4 @@ The Android SDK included command-line tools, build-tools, platform-tools and pla
 
 The plan called for isolated, pinned tools and official Microsoft and Node download metadata and checksums. Existing SDKs and system settings were left unchanged. Reuse of the Android SDK still required evaluation.
 
-Initial release status: BLOCKED. Prior Linux browser/portable and Windows CI compilation evidence remains historical. No local native run, release signature, accepted package, tag or public release is claimed. Full outstanding inventory is docs/acceptance/v0.1.0-alpha.1.md.
+The initial release status was BLOCKED. Prior Linux browser/portable and Windows CI compilation evidence remains historical. No local native run, release signature, accepted package, tag or public release is claimed. The [Alpha.1 acceptance record](v0.1.0-alpha.1.md) tracks the outstanding checks and subsequent work.
