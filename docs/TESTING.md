@@ -8,7 +8,7 @@ VSTest needs a loopback socket. Chromium requires browser-process permissions an
 
 The suites exercise interrupted saves, revision/hash conflicts, source fidelity, duplicate anchors, UTF-16/emoji offsets, Y.Doc continuity, block edits/moves/splits/merges/copies, plugin cleanup/permission errors and clear-path protections. Browser tests do not cover Android IMEs, actual native lifecycle, native material rendering, signing or package installation. These checks require separate native evidence. See the [one-time Foundation policy](acceptance/v0.1.0.md) for the exact exclusions and the required Android emulator run.
 
-See docs/acceptance/v0.1.0-alpha.1.md for actual executed results and docs/PRODUCT-SPEC.md for the complete checklist. Preserve failed probes; do not relabel them as final acceptance.
+Use the [product checklist](PRODUCT-SPEC.md) to plan coverage. Compare the [Alpha.1 observations](acceptance/v0.1.0-alpha.1.md) with the [Foundation release scope](acceptance/v0.1.0.md). Keep failed probes with the builds they tested.
 
 ## Native tests
 
@@ -22,17 +22,19 @@ The emulator job receives no signing identity or password.
 
 Android tests operate on the signed Release APK. `scripts/build-android-instrumentation.ps1` builds a separate test-only APK with the same protected signing identity. It does not enable product debugging. The runner locates the real HybridWebView, runs `tests/android/scenario.js`, injects native clipboard/key/touch events and captures unmodified screenshots. Never distribute the test APK as a product asset.
 
+The following checks use a disposable emulator with the default two-plugin APK already installed. On an authorized Windows signing host, set `GITPAD_KEYSTORE_PATH` to the existing external keystore with its DPAPI companion. Use a fresh output directory. The `initial` and `restart` phases require a separate build with the generated plugin.
+
 ```powershell
-./scripts/build-android-instrumentation.ps1 -KeystorePath <release-keystore> -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory <new-test-directory>
-adb install -r <new-test-directory>/GitPadPlus-Acceptance-Tests.apk
-adb shell am instrument -w -r -e phase initial io.github.styayur.gitpadplus.acceptance/io.github.styayur.gitpadplus.acceptance.AcceptanceInstrumentation
+./scripts/build-android-instrumentation.ps1 -KeystorePath $env:GITPAD_KEYSTORE_PATH -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory artifacts/android-test
+adb install -r artifacts/android-test/GitPadPlus-Acceptance-Tests.apk
+adb shell am instrument -w -r -e phase smoke io.github.styayur.gitpadplus.acceptance/io.github.styayur.gitpadplus.acceptance.AcceptanceInstrumentation
 adb shell am force-stop io.github.styayur.gitpadplus
-adb shell am instrument -w -r -e phase restart io.github.styayur.gitpadplus.acceptance/io.github.styayur.gitpadplus.acceptance.AcceptanceInstrumentation
+adb shell am instrument -w -r -e phase smoke-restart io.github.styayur.gitpadplus.acceptance/io.github.styayur.gitpadplus.acceptance.AcceptanceInstrumentation
 ```
 
 Read the report's `passed` field: adb can exit successfully when instrumentation assertions fail. Clipboard-pasted Chinese text verifies Unicode persistence, not Chinese IME composition. Test long-press selection, keyboard positioning, background/foreground, activity recreation and interrupted saves separately. Emulator acceptance does not establish physical-device or manufacturer-specific behavior.
 
-Generate an independent plugin with `packages/create-gitpad-plugin/cli.mjs`, run its own tests/build, and supply a reviewed registry using `GITPAD_PLUGIN_REGISTRY` plus the native builder's `PackagedRegistryPath`. Verify UI and persistence in the packaged app, then remove the module from the reviewed bundle to test uninstall retention. Default builds contain official plugins only. Packaged plugins are trusted code, not a sandbox.
+[Generate an independent plugin](PLUGIN-SDK.md), run its own tests/build, and supply a reviewed registry using `GITPAD_PLUGIN_REGISTRY` plus the native builder's `PackagedRegistryPath`. Verify UI and persistence in the packaged app, then remove the module from the reviewed bundle to test uninstall retention. Default builds contain official plugins only. Packaged plugins are trusted code, not a sandbox.
 
 The benchmark supports `--index-fixture --keep-fixture` to retain a disposable 1000-note source-pair fixture. Report setup separately from real create throughput. Core timings do not establish native UI responsiveness: test that fixture and the long document in the packaged applications.
 

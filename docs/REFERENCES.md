@@ -13,4 +13,4 @@ Design references, not copied proprietary code:
 - Obsidian and VS Code extension APIs: lifecycle/capability design references.
 - GNU AGPLv3 and SPDX license-list-data: source license text.
 
-Actual copied source is identified with its version/hash and license in THIRD_PARTY_NOTICES.md. Diarium, Typora, Notepads, Notepad++, Logseq and GitWriter are product interaction references only.
+Actual copied source is identified with its version/hash and license in the [third-party notices](../THIRD_PARTY_NOTICES.md). Diarium, Typora, Notepads, Notepad++, Logseq and GitWriter are product interaction references only.
