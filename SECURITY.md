@@ -2,6 +2,6 @@
 
 GitPad+ v0.1.0 supports Windows x64 as the primary platform. Android is experimental. Keep an independent backup of the whole vault. Do not publish a personal diary, tokens, keystores or unredacted diagnostic dumps in an issue.
 
-Use GitHub's private vulnerability reporting for `styayur/gitpad-plus` when available. If it is unavailable, open a minimal public issue requesting a private contact without disclosing exploit details or private data. No private reporting address is fabricated here.
+[Report a vulnerability privately](https://github.com/styayur/gitpad-plus/security/advisories/new) when available. If the form is unavailable, open a public issue asking only for a private contact. Keep reproduction steps and private data out of the issue.
 
-See docs/SECURITY.md for the current trust model and known limitations. Release requires dependency audits, license review, safe-clear tests and real native runtime evidence.
+See [the security guide](docs/SECURITY.md) for the current trust model and known limitations. Release requires dependency audits, license review, safe-clear tests and real native runtime evidence.
