@@ -6,11 +6,15 @@ A person returns to their own record of ordinary days, finds a date, and writes 
 
 Domain: days, month grids, journal pages, remembered moments, persistent anchors, parallel notes, local ownership. Color world: graphite pencil, the cool white of a writing sheet, pale graphite dividers, notebook index ink, a blue date bookmark, muted amber for attention. Signature: the **date track** — a circular selected day, small note-count markers, a selected-day heading and a compact date on each open tab. The calendar carries visual weight while browsing; the quiet page and its title take over while writing.
 
-Rejected defaults: identical date/note cards → unboxed calendar cells and plain selectable note rows; a dashboard full of bordered action buttons → grouped commands and a note action menu; decorative dark green wash → neutral graphite surfaces with one meaningful blue accent. No invented notebook hierarchy: this alpha owns one managed local vault. Navigation says Journal and Notes, never implies multi-vault support.
+Use an open month grid, plain note rows and grouped actions. Keep one blue accent for dates. GitPad+ manages one local vault. Journal and Notes refer to views within it.
 
 ## Typography
 
-UI: `Segoe UI Variable Text`, `Segoe UI`, platform sans-serif. This is a deliberate Windows legibility choice; Android uses its platform sans-serif. No remote fonts. Page: the same family, 17px / 1.8, in an 840px column including 40px side insets (760px maximum text measure), giving mixed Chinese/Latin text a stable rhythm. Headings 28/23/19px, 600, slightly tighter tracking; page title 28px/600. Chrome 13px, control labels 13px/500, metadata 12px/400. Month 19px/600; selected day heading 16px/600. Date/count values use tabular numerals. Display-size headings never crowd the mobile page (24px title, 26px H1).
+Use `Segoe UI Variable Text`, `Segoe UI` or the platform sans-serif. Android uses its platform font. No remote fonts are needed.
+
+- Desktop text uses 17px type with 1.8 line height. The 840px column includes 40px side insets, leaving up to 760px for mixed Chinese and Latin text.
+- Desktop headings use 28px, 23px and 19px type with weight 600 and slightly tighter tracking. The page title uses 28px at weight 600. The mobile title input uses 17px and the mobile H1 uses 26px.
+- Use 13px for chrome and control labels, with labels at weight 500. Metadata uses 12px at weight 400. Month and selected-day headings use 19px and 16px respectively at weight 600. Dates and counts use tabular numerals.
 
 ## Semantic vocabulary and tokens
 
@@ -31,11 +35,15 @@ Windows native accent is an optional input. Its actual RGB is used for a small s
 
 ## Space, surfaces and controls
 
-4px grid: 4, 8, 12, 16, 20, 24, 32, 40, 48. Dense commands, open writing page. Sidebar 288px (resizable 264–400px); desktop header 56px, tabs 44px, commands 48px, status 28px. Primary commands are at least 40px high; coarse pointer/mobile 44px. Desktop dates use compact seven-column targets, roughly 36px wide by 44px high; mobile calendar targets are at least 44px in each dimension. Radius: controls 6px, active note row 8px, transient/dialog 12px, selected date circular. A calendar cell is not a decorative card.
+Use a 4px grid with spacing of 4, 8, 12, 16, 20, 24, 32, 40 or 48px. Group commands tightly and leave room to write.
+
+- The desktop sidebar starts at 288px and can shrink to 264px. Its maximum width is the smaller of 400px and 40% of the viewport. The header, tabs, commands and status bar are 56px, 44px, 48px and 28px high respectively.
+- Allow at least 40px for primary commands, or 44px for touch. A typical desktop date target is 36px wide and 44px high. Mobile days share the available height with a 34px minimum so the full month fits.
+- Use a 6px radius for controls, 8px for active note rows and 12px for dialogs and temporary surfaces. Mark the selected date with a circle.
 
 Depth strategy: opaque surface steps for functional content. Only transient menus/dialogs use a restrained shadow/ring. Use one separator at structural boundaries, no repeated outlined cards. Mica Alt stays at the supported Windows window backdrop/title area; readable Web content is opaque. Native calendar flyout uses Acrylic with an opaque fallback; high contrast substitutes system surfaces. No blur on the editor, no gradient, no background animation. Respect reduced motion; commands never animate layout.
 
-## Components and hierarchy
+## Desktop components and hierarchy
 
 - Header: quiet brand/Journal identity, calendar toggle, Open beside, recovery and settings. Icons have accessible names and native title hints; avoid tooltips as the only label.
 - Calendar: month heading leads, Previous/Next and Today are secondary. Seven weekday columns, uncluttered date cells; ring for today, filled circle for selection, a small count/decoration below. Long plugin decoration labels clip visually with complete title text.
@@ -44,13 +52,13 @@ Depth strategy: opaque surface steps for functional content. Only transient menu
 - Page heading: date/context above an editable title. Save and Image are direct; links/source/paste/delete are grouped in an accessible native details menu. Never change serialization/title logic for styling.
 - Formatting: plugin-owned commands remain plugin-owned. Visually grouped icon/short-label buttons, preserving original accessible names. Single horizontal scroll row on narrow displays, no multi-row wall of buttons.
 - Second pane: own title/status and commands, visibly distinct boundary, independently scrollable page; no shared document state.
-- At <=760px width or <=600px height, a two-page writing workspace scrolls vertically instead of shrinking either editor to zero. Primary body reserves 160px; the secondary pane reserves 320px with at least 120px for its body. The workspace accepts keyboard focus for PageUp/PageDown scrolling; the shell status stays outside it.
+- From 761px to below 1100px, the second pane sits below the first. At 1100px and above, the panes share two equal columns. With a second document open, the workspace accepts keyboard focus. The status bar stays outside it.
 - Status: one Web status bar, with native shell no duplicate. Saved/Saving/Unsaved/SaveError remain accurate; error text wraps. Git remains NotConfigured, never suggests active sync.
 - Settings/recovery/clear: native HTML dialog manages modality and Escape, with explicit focus cycling at its keyboard boundaries; focus returns to trigger. Dialog scrolls within the viewport, settings are grouped by purpose, and destructive data actions are separated. Only the topmost dialog accepts focus. Confirmation and recovery semantics remain unchanged.
 
 ## Responsive behavior and accessibility
 
-At <=760px, one-column workspace with calendar navigation toggled by Calendar. Opening a note focuses the writing view; returning to dates is explicit. Browsing keeps date navigation, while writing uses one editable-title/action row without the brand header. Tabs/formatting scroll horizontally, title/actions stay compact, body padding 20px. Layout uses dynamic viewport height and `interactive-widget=resizes-content` with Android AdjustResize. Keyboard-visible viewport retains scrollable editor and reachable toolbar, never hides commands permanently. Do not imitate software keyboard using an image or claim browser emulation as native Android evidence.
+At up to 760 CSS pixels wide, use the [mobile workspace](#mobile-workspace). The editor uses 16px text with 1.75 line height and 24px side padding. Layout uses dynamic viewport height and `interactive-widget=resizes-content` with Android AdjustResize. Keyboard-visible viewport retains scrollable editor and reachable toolbar, never hides commands permanently. Do not imitate software keyboard using an image or claim browser emulation as native Android evidence.
 
 All controls: hover, pressed, focus-visible, disabled. Focus 2px with offset, visible in high contrast. Dialog semantics, form labels, real buttons/select/details. Calendar arrow keys move by day/week, Home/End within week, PageUp/PageDown month, Enter/Space select. Note selection uses aria-current. Overflow regions remain keyboard scrollable. Loading and errors remain textual/live; no fake status. Honor zoom and 320px widths; preserve usable editor line width at 1366/1920 screens and 100/125/150/200% browser scaling. Native DPI and software keyboard require actual native checks, separately documented from browser coverage.
 
@@ -66,18 +74,26 @@ Android requires the application-level MAUI WindowSoftInputModeAdjust.Resize pol
 
 Methodology: Dammyjay93/interface-design at 2f9be3206855bcb2d1d0af262c8bae25cba6658d; read SKILL.md plus design-review and design-deslop commands. It supplies the review lenses, not a dashboard template. Screenshots must be actual application output. Review focal point, typography/color, surface/depth, composition, states, and reuse independently; record findings and fixes, with untested/native limits explicit. No stock moodboard, decorative artwork or fabricated runtime screenshot is needed for this writing tool.
 
-## Mobile workflow v1.1, in progress
+## Mobile workspace
 
-On writing widths up to 760 CSS px, use the existing editable title as the single
-document heading, with Calendar, Settings, Save, Image and More in its action row.
-At 360px and below, Settings and Image move into More. Calendar and Save retain
-44px targets. Browsing provides Back to writing when a document is open.
+Calendar, Write, Search and More share a fixed bottom bar. Calendar shows the full
+month. Select a date, then choose Notes to see its entries. Write returns to an
+open document or to Calendar if none is open. More opens settings, Trash and
+recovery tools.
 
-The existing plugin-owned formatting strip docks to the bottom of the resized
-viewport. A 48px reserved strip keeps the shell status immediately above it.
-Native SafeArea and AdjustResize own keyboard compensation. CSS adds no keyboard
-height or second native inset. Commands target the editor that most recently
-received focus, preserving its instance and selection.
+The writing header contains the editable title and Save. With two documents open,
+A and B switch between editors. Only the selected editor is visible. Its local
+save state appears beside the title unless it is Saved. The accessible status
+also reports Git as `NotConfigured`. There is no separate mobile footer.
+
+The formatting dock sits above navigation. Text and Block group plugin commands.
+Insert offers Image and Paste image. View provides Source peek. Each group opens
+a command panel. Android handles keyboard resizing through AdjustResize and
+SafeArea.
+
+The [UI v1.1 report](../GITPAD-PLUS-UI-V1.1-CLOSEOUT.md) documents the earlier
+action row, stacked panes and keyboard checks. Those measurements apply to the
+development probes identified there.
 
 A note row reveals an 88px trash action after a leftward touch of at least 48px.
 The first 24px at the screen edge is reserved for system navigation. Vertical

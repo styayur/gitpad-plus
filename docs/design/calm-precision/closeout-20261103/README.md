@@ -32,11 +32,11 @@ The Windows captures below use the **actual extracted development ZIP**, source 
 
 [Screenshot hashes and scope](screenshots.json) and [browser geometry](browser-metrics.json) accompany the captures. Full raw attempts, logs, traces and source-pair comparisons are retained in `artifacts/final-closeout-20261103/`.
 
-## Design review and deslop
+## Design review
 
 Reviewed the rendered output against `.interface-design/system.md`, using the pinned `interface-design design-review` independent lenses and `design-deslop` rendered/diff passes. The writing title and prose lead; compact date tabs and muted metadata carry context; calendar browsing remains the other primary mode. Segoe/system typography, graphite surfaces, restrained date accent and quiet separation remain coherent. Native HTML dialog/select/button semantics, focus restoration and pending/disabled states remain in use. The blank date display is an intentional time-focused exception, not decorative accent spread.
 
-The concrete layout blocker was the collapsed two-pane body, corrected above. No replacement template, card grid, new font, decorative gradient, animation system or extra blur was introduced. The green-to-blue asset correction removes a demonstrated competing token. The review approves this focused browser/native-integration closeout against the frozen direction; final native multi-DPI, OS contrast and Android keyboard qualification remain separate.
+The concrete layout blocker was the collapsed two-pane body, corrected above. The icon and splash now use the same blue as the MAUI controls. The browser and native integration changes met the design goals. Final native checks for multiple DPI settings, OS contrast and the Android keyboard remained outstanding.
 
 ## Targeted code review
 
@@ -55,4 +55,4 @@ No storage schema, UUIDv7 generation, anchor reconciliation algorithm, Markdown 
 - The subsequent inline-range review subset returned **11 passed / 2 timeouts**. In the blank-paragraph trace, paragraph count, exact body and block UUID assertions completed before cleanup; the table case reported context-teardown timeout. Those runs remain failures. The source-range guard itself passed the 52-test unit run; CI must verify the final head independently.
 - Win2D native x86/x64/ARM64 Release binaries and the AnyCPU projection were built from clean pinned source. Only x64 is packaged. Actual x64 native factories/devices and managed WARP drawing/pixel readback pass; [source-build evidence](../../../../third-party/win2d/README.md) binds exact artifacts.
 
-Remaining release work: latest-head CI/review and merge; clean exact-main Windows ZIP and full AOT universal signed APK; fresh native keyboard/drop/lifecycle/recovery/safe-clear/scale/contrast acceptance; final security/license inventory and all 17 release gates; remote candidate verification; readiness report and the two separate publication approvals. No tag or release has been created by this closeout.
+On 3 November 2026, the latest commit still required CI, review and merge. The next step was to build the Windows ZIP and fully AOT-compiled, signed universal APK from a clean checkout of the merged commit. Outstanding checks covered native keyboard input, file drops, lifecycle, recovery, safe clear, scale and contrast, plus the final security and license inventory and all 17 release gates. Independent remote verification, the readiness report and two separate publication approvals were still required. No tag or release has been created by this closeout.
