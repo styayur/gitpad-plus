@@ -6,22 +6,24 @@ Windows requires the `maui-windows` workload and Windows SDK 10.0.26100. Use the
 
 Windows x64 restores the reviewed [Win2D source rebuild](../third-party/win2d/README.md) from the repository-local feed. `NuGet.Config` maps that exact package ID; the app pins `1.4.1-gitpadplus.1` (upstream source **1.4.0**) and verifies both package provenance and actual restored files during every Windows build. The original prebuilt 1.4.0 remains blocked. This downstream artifact supports only `win-x64`; it does not claim x86 or ARM64 support. Building GitPad+ does not require rebuilding Win2D or installing .NET 6. The separate reproducible source-build instructions explain the isolated upstream toolchain.
 
-`dotnet restore tests/windows/Win2D.ManagedProbe --locked-mode` followed by `dotnet run --project tests/windows/Win2D.ManagedProbe -c Release --no-restore -- third-party/win2d/win2d-source-binding.json <report.json>` exercises the actual source-built projection and native DLL with a WARP render target and pixel readback. Its renderer/App SDK and WebView SDK match the application's runtime dependencies. This component probe is distinct from final packaged MAUI acceptance.
+`dotnet restore tests/windows/Win2D.ManagedProbe --locked-mode` followed by `dotnet run --project tests/windows/Win2D.ManagedProbe -c Release --no-restore -- third-party/win2d/win2d-source-binding.json win2d-probe.json` exercises the actual source-built projection and native DLL with a WARP render target and pixel readback. Its renderer/App SDK and WebView SDK match the application's runtime dependencies. This component probe is distinct from final packaged MAUI acceptance.
 
 ```powershell
 pnpm install --frozen-lockfile
 pnpm build
 ./scripts/refresh-dotnet.ps1 -Scope windows -InstallWorkloads
 $commit=(git rev-parse HEAD).Trim()
-dotnet publish apps/GitPadPlus.App/GitPadPlus.App.csproj -c Release -f net11.0-windows10.0.19041.0 -p:GitPadTargetFramework=net11.0-windows10.0.19041.0 -r win-x64 -p:GitPadSourceCommit=$commit -o artifacts/windows-publish
+dotnet publish apps/GitPadPlus.App/GitPadPlus.App.csproj -c Release -f net11.0-windows10.0.19041.0 -p:GitPadTargetFramework=net11.0-windows10.0.19041.0 -r win-x64 -p:RestoreLockedMode=true -p:GitPadSourceCommit=$commit -o artifacts/windows-publish
 ```
 
-For candidate packaging, run `scripts/build-windows-release.ps1 -OutputDirectory <new-directory>` after generating the portable/native inventories and offline notices. It requires clean committed source and creates the ZIP before runtime-generated WebView2 profiles exist. Package the **whole** publish directory, including native/runtime libraries and third-party notices. Extract the ZIP into a new directory and test that executable. The package still requires Windows x64 10.0.19041 or newer and working Evergreen WebView2. Testing Windows 11 does not qualify every supported OS version. State the publisher signature status explicitly; a self-issued certificate is not a trusted Authenticode publisher certificate.
+For candidate packaging, run `./scripts/build-windows-release.ps1 -OutputDirectory artifacts/windows-candidate` after generating the portable/native inventories and offline notices. It requires clean committed source and creates the ZIP before runtime-generated WebView2 profiles exist. Package the **whole** publish directory, including native/runtime libraries and third-party notices. Extract the ZIP into a new directory and test that executable. The package still requires Windows x64 10.0.19041 or newer and working Evergreen WebView2. Testing Windows 11 does not qualify every supported OS version. State the publisher signature status explicitly; a self-issued certificate is not a trusted Authenticode publisher certificate.
 
 Android requires `maui-android` (workload set `11.0.100.1`), JDK 21, SDK platform 37.0 and build-tools 37.0.0. Set `JAVA_HOME`, `ANDROID_HOME` and `ANDROID_SDK_ROOT`. Emulator acceptance also needs platform-tools, the emulator and one compatible x86_64 system image. Native regression uses Android 16/API 36 Google APIs. A signed regression output still requires exact-package qualification before publication.
 
+For an authorized local build, set `GITPAD_KEYSTORE_PATH` to the path of the existing keystore outside the repository. Use a new output directory for each build.
+
 ```powershell
-./scripts/build-android-release.ps1 -KeystorePath <outside-repository-keystore> -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory <new-output-directory>
+./scripts/build-android-release.ps1 -KeystorePath $env:GITPAD_KEYSTORE_PATH -AndroidSdkDirectory $env:ANDROID_HOME -JavaSdkDirectory $env:JAVA_HOME -OutputDirectory artifacts/android-candidate
 ```
 
 The builder requires clean committed source, builds the editor, produces one arm64-v8a/x86_64 APK, stamps the source commit and verifies manifest/version/signature. It reads the keystore's `.password.dpapi` companion, or the explicitly selected signing environment variable, into temporary environment variables. The hosted workflow uses the existing protected identity. Never supply literal passwords as arguments. DPAPI recovery depends on the original Windows account; keep an independent protected offline copy of the key and credentials. `new-android-release-key.ps1` requires explicit authorization and must never regenerate an existing identity.
@@ -32,7 +34,7 @@ Native locked restores use `apps/GitPadPlus.App/packages.windows.lock.json` for 
 
 The [candidate transport procedure](acceptance/candidate-transport.md) tests the hosted upload path before final native builds, then sends only the locally gated immutable candidate to Actions. Run the existing `release.yml` verifier against that successful upload run. Uploading evidence does not authorize tag creation, a draft Release or publication.
 
-`release.yml` builds exact-main immutable packages or independently verifies a supplied accepted candidate; it does not publish. `publish-local-release.ps1 -CandidateDirectory <path>` checks clean HEAD, exact GitHub main, successful corresponding CI, the fail-closed gate and checksums without creating a tag. A candidate contains the ZIP/APK, SBOM, notices, release notes, acceptance metadata, hashed evidence and SHA256SUMS.
+`release.yml` builds exact-main immutable packages or independently verifies a supplied accepted candidate; it does not publish. `./scripts/publish-local-release.ps1 -CandidateDirectory $env:GITPAD_CANDIDATE_DIR` checks clean HEAD, exact GitHub main, successful corresponding CI, the fail-closed gate and checksums without creating a tag. Set `GITPAD_CANDIDATE_DIR` to the accepted candidate directory. A candidate contains the ZIP/APK, SBOM, notices, release notes, acceptance metadata, hashed evidence and SHA256SUMS.
 
 After acceptance and authorization, `-StageDraft -ApproveTag` creates an annotated tag and a draft. Download and hash the uploaded assets. `-Publish -ApprovePublication` rechecks the owned draft and the public assets. Existing unrelated tags and releases are refused.
 

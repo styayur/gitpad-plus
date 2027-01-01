@@ -101,7 +101,7 @@ index change. calendar.month accepts a YYYY-MM month and returns nonempty
 date and count pairs. Search keeps FTS5 phrase semantics including token
 boundaries for CJK. Arbitrary substring matching is outside this API.
 
-Run the Release benchmarks with --storage-soak <new-directory> 86400 to
+Run the Release benchmarks with `--storage-soak <new-directory> 86400` to
 alternate edits between two documents, re-open the vault every 20 writes,
 and verify both pairs and search. The output includes elapsed time, commit
 samples, process memory, cumulative CPU and GC counts. Only completed.json

@@ -4,4 +4,4 @@ Status: accepted for the development implementation.
 
 Ship local Vite resources inside HybridWebView; use versioned allowlisted JSON RPC, not arbitrary native method invocation.
 
-Consequence: validate behavior with relevant automated tests and native acceptance before release.
+Test the RPC contract in the browser harness. Before release, repeat the [native checks](../TESTING.md) on packaged resources with the real bridge and verify that unknown methods are rejected.

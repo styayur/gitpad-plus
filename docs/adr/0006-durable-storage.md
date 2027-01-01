@@ -4,4 +4,4 @@ Status: accepted for the development implementation.
 
 Use durable staged Markdown/Sidecar files, revision/hash checks and startup recovery. SQLite remains reconstructible.
 
-Consequence: validate behavior with relevant automated tests and native acceptance before release.
+Exercise the [save checkpoints](../DATA-FORMAT.md) in automated tests. Before release, verify recovery on the target filesystem and compare search results before and after an index rebuild.
